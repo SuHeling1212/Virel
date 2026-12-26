@@ -1,0 +1,4 @@
+import "math.vir"
+n = 1
+io.println("console initialized")
+io.println(math.sum(n, 2))

@@ -58,3 +58,5 @@ reject 'break'
 reject 'x=99999999999999999999999999'
 reject 'x=[1,2,3]'
 echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
+
+./tests/modules.sh

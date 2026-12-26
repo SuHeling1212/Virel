@@ -1,0 +1,7 @@
+import "math.vir"
+n = 6
+include "console.vir"
+include "console.vir"
+io.println(math.sum(n))
+io.println(math.factor)
+io.println(n)

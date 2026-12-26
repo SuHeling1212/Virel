@@ -1,0 +1,7 @@
+namespace math {
+    const factor = 7
+    private func multiply(a, b) { return a*b }
+    func sum(n) { return multiply(n, factor) }
+    func sum(a, b) { return a+b }
+}
+io.println("import must not execute this")

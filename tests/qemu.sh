@@ -36,3 +36,4 @@ PY
 }
 check arm64-virt examples/hello-kernel.vir 'Hello from Virel!'
 check arm64-virt-runtime examples/runtime-kernel.vir '40\n720\n42\n-9223372036854775808\ntrue\n4\n2'
+check arm64-virt-runtime examples/modules/kernel.vir 'console initialized\n3\n42\n7\n6'

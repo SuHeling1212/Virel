@@ -8,12 +8,14 @@ import java.util.*;
 /** Bootstrap compiler. Java 21 source-file launcher; no external Java dependencies. */
 public final class Virelc {
     enum Kind { ID, NUMBER, STRING, SYMBOL, SEP, EOF }
-    record Tok(Kind kind, String text, int line, int col) {
+    record Tok(Kind kind, String text, int line, int col, String source) {
+        Tok(Kind kind,String text,int line,int col){this(kind,text,line,col,"");}
         public String toString() { return kind+"("+text.replace("\n","\\n")+")@"+line+":"+col; }
     }
     static final class Diagnostic extends RuntimeException {
-        Diagnostic(int line,int col,String msg){super(line+":"+col+": "+msg);}
-        Diagnostic(Tok t,String msg){this(t.line,t.col,msg);}
+        final boolean located;
+        Diagnostic(int line,int col,String msg){super(line+":"+col+": "+msg);located=false;}
+        Diagnostic(Tok t,String msg){super((t.source.isEmpty()?"":t.source+":")+t.line+":"+t.col+": "+msg);located=!t.source.isEmpty();}
     }
     static final class Lexer {
         final String s; int i,line=1,col=1;
@@ -292,6 +294,125 @@ public final class Virelc {
             reset(null);prologue();for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(!Set.of("func","const").contains(n.tag))statement(n);}branch("halt");for(Function f:functions.values())function(f);runtime();resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
         }
     }
+    /** Resolves local modules before machine code generation; no runtime loader or network. */
+    static final class Modules {
+        record Symbol(String key,String internal,String scope,boolean exported,Node node){}
+        record Definition(Symbol symbol,Module module){}
+        static final class Module {
+            final Path path; final String prefix; final Node ast;
+            final Map<String,Symbol> own=new LinkedHashMap<>(), imported=new LinkedHashMap<>();
+            final Map<Node,Module> dependencies=new IdentityHashMap<>();
+            final Set<String> globals=new LinkedHashSet<>();
+            Module(Path p,int i,Node a){path=p;prefix="$m"+i+"$";ast=a;}
+        }
+        final Path root; final Map<Path,Module> loaded=new LinkedHashMap<>();
+        final Set<Path> visiting=new LinkedHashSet<>(); final List<Definition> definitions=new ArrayList<>();
+        Modules(Path entry)throws IOException{root=entry.toAbsolutePath().normalize().getParent().toRealPath();}
+        static String qualify(String scope,String name){return scope.isEmpty()?name:scope+"."+name;}
+        static String path(Node n){if(n.tag.equals("name"))return n.value;if(n.tag.equals("member")){String p=path(n.children.get(0));return p==null?null:p+"."+n.value;}return null;}
+        static Node node(Node n,String value,List<Node> c){return new Node(n.tag,value,n.at,c);}
+        static Node name(Node n,String v){return new Node("name",v,n.at,List.of());}
+        Diagnostic fail(Node n,String msg){return new Diagnostic(n.at,msg);}
+        Module load(Path p,Node from)throws IOException{
+            Path real;
+            try{real=p.toRealPath();}catch(IOException e){if(from!=null)throw fail(from,"cannot read module: "+from.value);throw e;}
+            if(!real.startsWith(root)||!Files.isRegularFile(real)){if(from!=null)throw fail(from,"module must be a file inside the entry directory");throw new IOException("entry outside project root");}
+            if(visiting.contains(real))throw fail(from,"circular module dependency: "+root.relativize(real));
+            Module old=loaded.get(real);if(old!=null)return old;
+            List<Tok> tokens=new Lexer(Files.readString(real,StandardCharsets.UTF_8)).run().stream().map(t->new Tok(t.kind,t.text,t.line,t.col,root.relativize(real).toString())).toList();
+            Module m=new Module(real,loaded.size(),new Parser(tokens).program());loaded.put(real,m);visiting.add(real);
+            for(Node n:m.ast.children){
+                if(n.tag.equals("import")||n.tag.equals("include")){
+                    Path rel;
+                    try{rel=Path.of(n.value);}catch(InvalidPathException e){throw fail(n,"invalid module path");}
+                    if(rel.isAbsolute())throw fail(n,"absolute module path forbidden");
+                    Path target=real.getParent().resolve(rel).normalize();
+                    if(!target.startsWith(root))throw fail(n,"module path escapes entry directory");
+                    Module dep=load(target,n);m.dependencies.put(n,dep);
+                    for(Symbol x:dep.own.values())if(x.exported){
+                        Symbol prev=m.imported.putIfAbsent(x.key,x);
+                        if(prev!=null&&prev!=x)throw fail(n,"ambiguous imported definition: "+x.key);
+                    }
+                }
+            }
+            for(Node n:m.ast.children)collect(m,n,"",true);
+            for(Node n:m.ast.children)if(!Set.of("func","const","visibility","namespace","import","include").contains(n.tag))variables(n,m.globals);
+            visiting.remove(real);return m;
+        }
+        void collect(Module m,Node raw,String scope,boolean inherited){
+            Node n=raw;boolean exported=inherited;
+            if(n.tag.equals("visibility")){exported=inherited&&n.value.equals("public");n=n.children.get(0);if(!Set.of("func","const","namespace","class").contains(n.tag))throw fail(n,"visibility applies only to declarations");}
+            if(n.tag.equals("namespace")){
+                String inner=qualify(scope,n.value);
+                for(Node x:n.children.get(0).children)collect(m,x,inner,exported);
+            }else if(n.tag.equals("func")||n.tag.equals("const")){
+                String q=qualify(scope,n.value), key=q+(n.tag.equals("func")?"/"+(n.children.size()-1):"");
+                if(Set.of("io.print","io.println","hardware.halt").contains(q))throw fail(n,"reserved built-in name: "+q);
+                Symbol sym=new Symbol(key,m.prefix+q,scope,exported,n);
+                if(m.own.putIfAbsent(key,sym)!=null||m.imported.containsKey(key))throw fail(n,"duplicate or imported definition: "+key);
+                definitions.add(new Definition(sym,m));
+            }else if(n.tag.equals("class"))throw fail(n,"native classes not implemented");
+            else if(!scope.isEmpty())throw fail(n,"namespace currently permits declarations only");
+        }
+        void variables(Node n,Set<String> out){
+            if(Set.of("func","class","namespace","const").contains(n.tag))return;
+            if(n.tag.equals("assign")&&n.children.get(0).tag.equals("name"))out.add(n.children.get(0).value);
+            for(Node c:n.children)variables(c,out);
+        }
+        Symbol lookup(Module m,String scope,String key,Node at){
+            String s=scope;
+            while(true){
+                String q=qualify(s,key);Symbol x=m.own.get(q);
+                if(x!=null){
+                    if(!x.exported&&!x.scope.isEmpty()&&!scope.equals(x.scope)&&!scope.startsWith(x.scope+"."))throw fail(at,"private definition: "+key);
+                    return x;
+                }
+                x=m.imported.get(q);if(x!=null)return x;
+                if(s.isEmpty())return null;int dot=s.lastIndexOf('.');s=dot<0?"":s.substring(0,dot);
+            }
+        }
+        Node rewrite(Module m,Node n,String scope,Set<String> locals,boolean top){
+            if(Set.of("import","include","namespace","func","const","visibility","class").contains(n.tag))throw fail(n,"declaration or module directive must be at module/namespace level");
+            if(n.tag.equals("call")){
+                Node target=n.children.get(0);String p=path(target);Symbol x=p==null?null:lookup(m,scope,p+"/"+(n.children.size()-1),n);
+                List<Node> c=new ArrayList<>();c.add(x==null?target:name(target,x.internal));
+                for(int i=1;i<n.children.size();i++)c.add(rewrite(m,n.children.get(i),scope,locals,top));
+                return node(n,n.value,c);
+            }
+            if(n.tag.equals("name")||n.tag.equals("member")){
+                String p=path(n);
+                if(n.tag.equals("name")&&locals.contains(p))return top?name(n,m.prefix+p):n;
+                Symbol x=p==null?null:lookup(m,scope,p,n);
+                if(x!=null)return name(n,x.internal);
+                if(top&&n.tag.equals("name"))return name(n,m.prefix+p);
+            }
+            return node(n,n.value,n.children.stream().map(c->rewrite(m,c,scope,locals,top)).toList());
+        }
+        Node definition(Definition d){
+            Symbol x=d.symbol;Module m=d.module;Node n=x.node;
+            if(n.tag.equals("const"))return node(n,x.internal,List.of(rewrite(m,n.children.get(0),x.scope,Set.of(),false)));
+            List<Node> c=new ArrayList<>(n.children.subList(0,n.children.size()-1));
+            Set<String> params=new LinkedHashSet<>();for(Node p:c)params.add(p.value);
+            Node body=n.children.get(n.children.size()-1);
+            c.add(rewrite(m,body,x.scope,params,false));return node(n,x.internal,c);
+        }
+        void initialize(Module m,List<Node> out,Set<Module> initialized){
+            if(!initialized.add(m))return;
+            for(String v:m.globals)if(lookup(m,"",v,m.ast)!=null)throw fail(m.ast,"variable collides with constant: "+v);
+            // Include executes once per linked module, dependency in source order.
+            for(Node n:m.ast.children){
+                if(n.tag.equals("include"))initialize(m.dependencies.get(n),out,initialized);
+                else if(!Set.of("import","namespace","func","const","visibility").contains(n.tag)){
+                    out.add(rewrite(m,n,"",m.globals,true));
+                }
+            }
+        }
+        Node link(Path entry)throws IOException{
+            Module m=load(entry.toAbsolutePath().normalize(),null);List<Node> all=new ArrayList<>();
+            for(Definition d:definitions)all.add(definition(d));
+            initialize(m,all,new HashSet<>());return node(m.ast,"",all);
+        }
+    }
     static Node parse(String s){return new Parser(new Lexer(s).run()).program();}
     static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError("expected "+b+", got "+a);}
     static void selfTest(){
@@ -309,6 +430,6 @@ public final class Virelc {
     }
     static void usage(){System.err.println("Usage: virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf>; virelc --self-test");}
     public static void main(String[] args)throws Exception{
-        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if(args.length==5&&args[0].equals("--target")&&(args[1].equals("arm64-virt")||args[1].equals("arm64-virt-runtime"))&&args[3].equals("-o")){String input=Files.readString(Path.of(args[2]),StandardCharsets.UTF_8);Node ast=parse(input);byte[] output=Arm64.elf(args[1].equals("arm64-virt-runtime")?new RuntimeArm64().image(ast):new Arm64().image(ast));Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((args.length>2&&args[0].equals("--target")?args[2]+":":args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
+        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if(args.length==5&&args[0].equals("--target")&&(args[1].equals("arm64-virt")||args[1].equals("arm64-virt-runtime"))&&args[3].equals("-o")){Path entry=Path.of(args[2]);byte[] output=Arm64.elf(args[1].equals("arm64-virt-runtime")?new RuntimeArm64().image(new Modules(entry).link(entry)):new Arm64().image(parse(Files.readString(entry,StandardCharsets.UTF_8))));Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((e.located?"":args.length>2&&args[0].equals("--target")?args[2]+":":args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
     }
 }
