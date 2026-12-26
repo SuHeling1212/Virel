@@ -4,3 +4,5 @@ build/
 *.img
 *.o
 *.ll
+
+__pycache__/

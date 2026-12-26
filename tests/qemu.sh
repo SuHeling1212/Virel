@@ -39,8 +39,13 @@ check arm64-virt-runtime examples/runtime-kernel.vir '40\n720\n42\n-922337203685
 check arm64-virt-runtime examples/modules/kernel.vir 'console initialized\n3\n42\n7\n6'
 check arm64-virt-runtime examples/array-kernel.vir '[1, 9, 3]\n[5, 2, 3]\n3\n9\ntrue\ntrue\n[-8, -8, -8]\n13\n[]\n13\n[100, 9, 3]\n22'
 printf '%s\n' 'a=[1]; a[-1]=2; io.println("must not execute")' > "$TMP/bounds.vir"
-check arm64-virt-runtime "$TMP/bounds.vir" 'Virel trap: array bounds or heap capacity violation'
+check arm64-virt-runtime "$TMP/bounds.vir" 'Virel trap: collection bounds or heap capacity violation'
 # Exact full-arena allocation succeeds, then another allocation traps without wrapping.
 printf '%s\n' 'a=array.fill(2097151,7); io.println(a[2097150]); b=[]' > "$TMP/exhaustion.vir"
-check arm64-virt-runtime "$TMP/exhaustion.vir" '7\nVirel trap: array bounds or heap capacity violation'
+check arm64-virt-runtime "$TMP/exhaustion.vir" '7\nVirel trap: collection bounds or heap capacity violation'
 check arm64-virt-runtime examples/generics/kernel.vir '[1, 2]\n[8, 2]\n9\ntrue\ntrue\nfalse\nnot early\n[1, 2]\n17'
+check arm64-virt-runtime examples/string-kernel.vir "$(python3 tests/string_expected.py)"
+printf '%s\n' 's="a"; io.println(s[1])' > "$TMP/string-bounds.vir"
+check arm64-virt-runtime "$TMP/string-bounds.vir" 'Virel trap: collection bounds or heap capacity violation'
+printf '%s\n' 'io.println(string.fromCodePoint(55296))' > "$TMP/unicode.vir"
+check arm64-virt-runtime "$TMP/unicode.vir" 'Virel trap: invalid Unicode scalar'

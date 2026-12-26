@@ -144,8 +144,7 @@ public final class Virelc {
                     if(n.value.equals("or")&&bool(a,n))yield true;
                     Object b=evaluate(n.children.get(1));
                     if(n.value.equals("+")&&(a instanceof String||b instanceof String))yield a.toString()+b.toString();
-                    if(n.value.equals("=="))yield a.equals(b);
-                    if(n.value.equals("!="))yield !a.equals(b);
+                    if(n.value.equals("==")||n.value.equals("!=")){if(a.getClass()!=b.getClass())throw unsupported(n,"equality requires matching types");yield n.value.equals("==")==a.equals(b);}
                     if(n.value.equals("and")||n.value.equals("or"))yield bool(b,n);
                     BigInteger x=integer(a,n),y=integer(b,n);yield switch(n.value){
                         case "+"->bounded(x.add(y),n);case "-"->bounded(x.subtract(y),n);case "*"->bounded(x.multiply(y),n);
@@ -201,7 +200,8 @@ public final class Virelc {
     static final class RuntimeArm64 {
         static final long STACK_TOP=0x41000000L, STACK_BOTTOM=0x40f00000L, HEAP_START=0x42000000L, HEAP_END=0x43000000L;
         static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, GE=10, LT=11, GT=12, LE=13;
-        enum Ty { INT, BOOL, ARRAY, VOID, UNKNOWN }
+        enum Ty { INT, BOOL, ARRAY, STRING, VOID, UNKNOWN }
+        static final Map<String,Integer> STRING_BUILTINS=Map.of("string",1,"string.length",1,"string.codePointAt",2,"string.fromCodePoint",1,"string.slice",3,"string.indexOf",2,"string.contains",2);
         record Fix(int index,String label,int bits){}
         record Function(Node node,List<Node> params){}
         record Signature(String name,List<Ty> args){Signature{args=List.copyOf(args);}}
@@ -233,6 +233,10 @@ public final class Virelc {
         void st(int r,int base,int offset){emit(0xf9000000|((offset/8)<<10)|(base<<5)|r);}
         void ld(int r,int base,int offset){emit(0xf9400000|((offset/8)<<10)|(base<<5)|r);}
         void madd(int d,int n,int m,int add){emit(0x9b000000|(m<<16)|(add<<10)|(n<<5)|d);}
+        void msub(int d,int n,int m,int add){emit(0x9b008000|(m<<16)|(add<<10)|(n<<5)|d);}
+        void udiv(int d,int n,int m){emit(0x9ac00800|(m<<16)|(n<<5)|d);}
+        void sub(int d,int n,int m){emit(0xcb000000|(m<<16)|(n<<5)|d);}
+        void add(int d,int n,int m){emit(0x8b000000|(m<<16)|(n<<5)|d);}
         void cmp(int l,int r){emit(0xeb00001f|(r<<16)|(l<<5));}
         void zeroCmp(int r){emit(0xf100001f|(r<<5));} void cset(int d,int condition){emit(0x9a9f07e0|((condition^1)<<12)|d);}
         void checkStack(){imm(16,STACK_BOTTOM);mov(17,31);cmp(17,16);bc(LO,"trap");}
@@ -247,10 +251,11 @@ public final class Virelc {
         void bind(String name,Ty t,Node n){requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&prev!=t)throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));assigned.add(name);}
         Ty load(String name,Node n){if(!assigned.contains(name))throw error(n,"variable not definitely assigned: "+name);ld(0,29,slot(name,n));return types.get(name);}
         long asI64(Object v,Node n){if(!(v instanceof BigInteger x))throw error(n,"expected integer");try{return x.longValueExact();}catch(ArithmeticException ex){throw error(n,"runtime arbitrary precision is not implemented in P2b; exact checked i64 value required");}}
-        Ty value(Object v,Node n){if(v instanceof BigInteger){imm(0,asI64(v,n));return Ty.INT;}if(v instanceof Boolean q){imm(0,q?1:0);return Ty.BOOL;}throw error(n,"runtime strings/objects not implemented; only literal/const strings can be printed");}
+        Ty value(Object v,Node n){if(v instanceof BigInteger){imm(0,asI64(v,n));return Ty.INT;}if(v instanceof Boolean q){imm(0,q?1:0);return Ty.BOOL;}if(v instanceof String str){stringLiteral(str,n);return Ty.STRING;}throw error(n,"runtime object not implemented");}
         Ty expr(Node n){return switch(n.tag){
             case "number" -> value(a.evaluate(n),n);
             case "boolean" -> value(Boolean.valueOf(n.value),n);
+            case "string" -> value(n.value,n);
             case "name" -> consts.containsKey(n.value)?value(consts.get(n.value),n):load(n.value,n);
             case "call" -> invoke(n);
             case "array" -> array(n);
@@ -261,6 +266,19 @@ public final class Virelc {
         };}
         // An array is a compiler-only reference to [length, i64 elements...].
         // Assigning a reference shares immutable contents; index mutation creates a fresh value.
+        void stringLiteral(String str,Node n){
+            int[] cps=str.codePoints().toArray();imm(0,cps.length);call("alloc_array");
+            for(int i=0;i<cps.length;i++){
+                int cp=cps[i];if(cp>=0xd800&&cp<=0xdfff)throw error(n,"invalid Unicode scalar");
+                imm(1,cp);imm(2,i);imm(3,8);madd(2,2,3,0);st(1,2,8);
+            }
+        }
+        void toStringValue(Ty t,Node n){
+            if(t==Ty.STRING)return;
+            if(t==Ty.INT){call("int_to_string");return;}
+            if(t==Ty.BOOL){String no=fresh("strfalse"),done=fresh("strend");zeroCmp(0);bc(EQ,no);stringLiteral("true",n);branch(done);label(no);stringLiteral("false",n);label(done);return;}
+            throw error(n,"string conversion requires integer, boolean or string");
+        }
         Ty array(Node n){
             imm(0,n.children.size());call("alloc_array");push(0);
             for(int i=0;i<n.children.size();i++){
@@ -270,8 +288,8 @@ public final class Virelc {
             pop(0);return Ty.ARRAY;
         }
         Ty index(Node n){
-            require(expr(n.children.get(0)),Ty.ARRAY,n);push(0);
-            require(expr(n.children.get(1)),Ty.INT,n);mov(1,0);pop(0);call("array_get");return Ty.INT;
+            Ty base=expr(n.children.get(0));if(base!=Ty.ARRAY&&base!=Ty.STRING)throw error(n,"expected ARRAY or STRING, found "+base);push(0);
+            require(expr(n.children.get(1)),Ty.INT,n);mov(1,0);pop(0);call("array_get");if(base==Ty.STRING){call("string_from_cp");return Ty.STRING;}return Ty.INT;
         }
         void indexAssign(Node n,Node l,Node r){
             Node base=l.children.get(0);
@@ -288,10 +306,10 @@ public final class Virelc {
         void foreach(Node n){
             if(consts.containsKey(n.value))throw error(n,"foreach binding collides with constant");
             String arr=fresh("$foreach_array"),i=fresh("$foreach_index"),start=fresh("foreach"),step=fresh("step"),exit=fresh("exit");
-            require(expr(n.children.get(0)),Ty.ARRAY,n);bind(arr,Ty.ARRAY,n);
+            Ty seq=expr(n.children.get(0));if(seq!=Ty.ARRAY&&seq!=Ty.STRING)throw error(n,"foreach requires array or string");bind(arr,seq,n);
             imm(0,0);bind(i,Ty.INT,n);Set<String> before=new LinkedHashSet<>(assigned);
             label(start);load(arr,n);ld(2,0,0);load(i,n);cmp(0,2);bc(HS,exit);
-            mov(1,0);load(arr,n);call("array_get");bind(n.value,Ty.INT,n);
+            mov(1,0);load(arr,n);call("array_get");if(seq==Ty.STRING)call("string_from_cp");bind(n.value,seq==Ty.STRING?Ty.STRING:Ty.INT,n);
             loops.push(new Loop(exit,step));statement(n.children.get(1));loops.pop();
             label(step);assigned=new LinkedHashSet<>(before);load(i,n);addi(0,0,1);bind(i,Ty.INT,n);branch(start);
             label(exit);assigned=before;assigned.remove(arr);assigned.remove(i);
@@ -299,14 +317,19 @@ public final class Virelc {
         Ty unary(Node n){Node x=n.children.get(0);String op=n.value;
             if(op.equals("++")||op.equals("--")){if(!x.tag.equals("name"))throw error(n,"P2b increment needs a local variable");require(load(x.value,x),Ty.INT,x);if(n.tag.equals("postfix"))push(0);imm(1,1);emit((op.equals("++")?0xab000000:0xeb000000)|(1<<16));bc(VS,"trap");bind(x.value,Ty.INT,x);if(n.tag.equals("postfix"))pop(0);return Ty.INT;}
             if(op.equals("-")&&x.tag.equals("number"))return value(a.integer(a.evaluate(x),x).negate(),n);
-            Ty t=expr(x);if(op.equals("#")){require(t,Ty.ARRAY,n);ld(0,0,0);return Ty.INT;}switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);emit(0xeb0003e0);bc(VS,"trap");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
+            Ty t=expr(x);if(op.equals("#")){if(t!=Ty.ARRAY&&t!=Ty.STRING)throw error(n,"length requires array or string");ld(0,0,0);return Ty.INT;}switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);emit(0xeb0003e0);bc(VS,"trap");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
         }
         Ty binary(Node n){String op=n.value;Ty l=expr(n.children.get(0));
             if(op.equals("and")||op.equals("or")){require(l,Ty.BOOL,n);String done=fresh("short");zeroCmp(0);bc(op.equals("and")?EQ:NE,done);require(expr(n.children.get(1)),Ty.BOOL,n);label(done);return Ty.BOOL;}
             push(0);Ty r=expr(n.children.get(1));pop(1);return bop(op,l,r,n);
         }
         Ty bop(String op,Ty l,Ty r,Node n){
-            if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);require(r,l,n);if(l==Ty.ARRAY){call("array_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
+            if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);require(r,l,n);if(l==Ty.ARRAY||l==Ty.STRING){call("array_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
+            if(op.equals("+")&&(l==Ty.STRING||r==Ty.STRING)){
+                if(r!=Ty.STRING){push(1);toStringValue(r,n);pop(1);}
+                if(l!=Ty.STRING){push(0);mov(0,1);toStringValue(l,n);mov(1,0);pop(0);}
+                call("string_concat");return Ty.STRING;
+            }
             require(l,Ty.INT,n);require(r,Ty.INT,n);
             switch(op){
                 case "+"->{emit(0xab000020);bc(VS,"trap");}
@@ -319,6 +342,21 @@ public final class Virelc {
         }
         Ty invoke(Node n){
             String name=a.path(n.children.get(0));int count=n.children.size()-1;
+            if(STRING_BUILTINS.containsKey(name)){
+                if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+                if(name.equals("string")){Ty t=expr(n.children.get(1));toStringValue(t,n);return Ty.STRING;}
+                if(name.equals("string.fromCodePoint")){require(expr(n.children.get(1)),Ty.INT,n);call("string_from_cp");return Ty.STRING;}
+                require(expr(n.children.get(1)),Ty.STRING,n);
+                if(name.equals("string.length")){ld(0,0,0);return Ty.INT;}
+                push(0);
+                if(name.equals("string.indexOf")||name.equals("string.contains")){
+                    require(expr(n.children.get(2)),Ty.STRING,n);mov(1,0);pop(0);call("string_index_of");
+                    if(name.equals("string.contains")){zeroCmp(0);cset(0,GE);return Ty.BOOL;}return Ty.INT;
+                }
+                require(expr(n.children.get(2)),Ty.INT,n);
+                if(name.equals("string.codePointAt")){mov(1,0);pop(0);call("array_get");return Ty.INT;}
+                push(0);require(expr(n.children.get(3)),Ty.INT,n);mov(2,0);pop(1);pop(0);call("string_slice");return Ty.STRING;
+            }
             if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");require(expr(n.children.get(1)),Ty.INT,n);push(0);require(expr(n.children.get(2)),Ty.INT,n);mov(1,0);pop(0);call("array_fill");return Ty.ARRAY;}
             if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
             List<Ty> args=new ArrayList<>();
@@ -339,21 +377,23 @@ public final class Virelc {
             if(l==null||l==Ty.UNKNOWN)return r;if(r==null||r==Ty.UNKNOWN)return l;
             if(l!=r)throw error(n,"inconsistent "+what+": "+l+" vs "+r);return l;
         }
+        Ty plusType(Ty l,Ty r){if(l==Ty.STRING||r==Ty.STRING)return Ty.STRING;if(l==Ty.UNKNOWN||r==Ty.UNKNOWN)return Ty.UNKNOWN;return Ty.INT;}
         final class Infer {
             final Unit owner;final Map<String,Ty> vars=new LinkedHashMap<>();Ty result;
             Infer(Unit u){owner=u;if(u.function!=null)for(int i=0;i<u.args.size();i++)vars.put(u.function.params.get(i).value,u.args.get(i));}
             void tick(Node n){if(--inferenceBudget<0)throw error(n,"type inference budget exceeded");}
-            Ty constant(Object v,Node n){if(v instanceof BigInteger)return Ty.INT;if(v instanceof Boolean)return Ty.BOOL;throw error(n,"runtime strings/objects not implemented");}
+            Ty constant(Object v,Node n){if(v instanceof BigInteger)return Ty.INT;if(v instanceof Boolean)return Ty.BOOL;if(v instanceof String)return Ty.STRING;throw error(n,"runtime object not implemented");}
             void put(String k,Ty t,Node n){if(t==Ty.VOID)throw error(n,"cannot bind a void result");vars.put(k,merge(vars.get(k),t,n,"type for "+k));}
             Ty expression(Node n){
                 tick(n);return switch(n.tag){
                     case "number"->Ty.INT;
                     case "boolean"->Ty.BOOL;
+                    case "string"->Ty.STRING;
                     case "name"->consts.containsKey(n.value)?constant(consts.get(n.value),n):vars.getOrDefault(n.value,Ty.UNKNOWN);
                     case "array"->{for(Node c:n.children)expression(c);yield Ty.ARRAY;}
-                    case "index"->{for(Node c:n.children)expression(c);yield Ty.INT;}
+                    case "index"->{Ty b=expression(n.children.get(0));expression(n.children.get(1));yield b==Ty.STRING?Ty.STRING:b==Ty.UNKNOWN?Ty.UNKNOWN:Ty.INT;}
                     case "unary","postfix"->{expression(n.children.get(0));yield Set.of("!","not").contains(n.value)?Ty.BOOL:Ty.INT;}
-                    case "binary"->{for(Node c:n.children)expression(c);yield Set.of("==","!=","<",">","<=",">=","and","or").contains(n.value)?Ty.BOOL:Ty.INT;}
+                    case "binary"->{Ty l=expression(n.children.get(0)),r=expression(n.children.get(1));yield Set.of("==","!=","<",">","<=",">=","and","or").contains(n.value)?Ty.BOOL:n.value.equals("+")?plusType(l,r):Ty.INT;}
                     case "call"->callType(n);
                     default->throw error(n,"runtime expression not implemented: "+n.tag);
                 };
@@ -362,6 +402,7 @@ public final class Virelc {
                 String name=a.path(n.children.get(0));int count=n.children.size()-1;
                 List<Ty> args=new ArrayList<>();
                 for(int i=1;i<n.children.size();i++)args.add(expression(n.children.get(i)));
+                if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return name.equals("string.contains")?Ty.BOOL:Set.of("string.length","string.codePointAt","string.indexOf").contains(name)?Ty.INT:Ty.STRING;}
                 if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");return Ty.ARRAY;}
                 String key=name+"/"+count;
                 if(!functions.containsKey(key))throw error(n,"unresolved runtime function: "+key);
@@ -373,7 +414,7 @@ public final class Virelc {
                 tick(n);
                 switch(n.tag){
                     case "program","block"->{for(Node c:n.children)stmt(c);}
-                    case "assign"->{Node l=n.children.get(0);Ty t=expression(n.children.get(1));if(l.tag.equals("name"))put(l.value,n.value.equals("=")?t:Ty.INT,n);else if(l.tag.equals("index"))expression(l);else throw error(n,"assignment requires a local variable or array element");}
+                    case "assign"->{Node l=n.children.get(0);Ty t=expression(n.children.get(1));if(l.tag.equals("name"))put(l.value,n.value.equals("=")?t:n.value.equals("+=")?plusType(vars.getOrDefault(l.value,Ty.UNKNOWN),t):Ty.INT,n);else if(l.tag.equals("index"))expression(l);else throw error(n,"assignment requires a local variable or array element");}
                     case "expression"->{Node x=n.children.get(0);if(x.tag.equals("call")){
                         String name=a.path(x.children.get(0));
                         if(Set.of("io.print","io.println").contains(name)){if(x.children.size()!=2)throw error(x,"expected one argument");Node v=x.children.get(1);if(staticValue(v).isEmpty())expression(v);break;}
@@ -382,7 +423,7 @@ public final class Virelc {
                     case "if"->{expression(n.children.get(0));stmt(n.children.get(1));if(n.children.size()>2)stmt(n.children.get(2));}
                     case "while"->{expression(n.children.get(0));stmt(n.children.get(1));}
                     case "for"->{stmt(n.children.get(0));expression(n.children.get(1));stmt(n.children.get(3));stmt(n.children.get(2));}
-                    case "foreach"->{expression(n.children.get(0));put(n.value,Ty.INT,n);stmt(n.children.get(1));}
+                    case "foreach"->{Ty seq=expression(n.children.get(0));put(n.value,seq==Ty.STRING?Ty.STRING:seq==Ty.UNKNOWN?Ty.UNKNOWN:Ty.INT,n);stmt(n.children.get(1));}
                     case "return"->{if(owner.function==null)throw error(n,"return outside function");Ty t=n.children.isEmpty()?Ty.VOID:expression(n.children.get(0));if(!n.children.isEmpty()&&t==Ty.VOID)throw error(n,"cannot return a void expression");result=merge(result,t,n,"return types");}
                     case "break","continue","empty"->{}
                     default->throw error(n,"native statement not implemented: "+n.tag);
@@ -396,6 +437,7 @@ public final class Virelc {
                 if(Set.of("io.print","io.println").contains(name)){if(count!=1)throw error(n,"expected one argument");}
                 else if(name.equals("hardware.halt")){if(count!=0)throw error(n,"halt takes no arguments");}
                 else if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");}
+                else if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
                 else if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
                 for(int i=1;i<n.children.size();i++)shapeCheck(n.children.get(i));return;
             }
@@ -415,7 +457,7 @@ public final class Virelc {
         }
         Optional<Object> staticValue(Node n){try{return Optional.of(a.evaluate(n));}catch(Diagnostic ignored){return Optional.empty();}}
         void text(String s){for(byte b:s.getBytes(StandardCharsets.UTF_8)){imm(0,b&255);call("putc");}}
-        void print(Node n){Optional<Object> v=staticValue(n);if(v.isPresent()){text(v.get().toString());return;}Ty t=expr(n);requireValue(t,n);if(t==Ty.INT)call("printnum");else if(t==Ty.ARRAY)call("printarray");else{String no=fresh("false"),done=fresh("boolend");zeroCmp(0);bc(EQ,no);text("true");branch(done);label(no);text("false");label(done);}}
+        void print(Node n){Optional<Object> v=staticValue(n);if(v.isPresent()){text(v.get().toString());return;}Ty t=expr(n);requireValue(t,n);if(t==Ty.INT)call("printnum");else if(t==Ty.ARRAY)call("printarray");else if(t==Ty.STRING)call("printstring");else{String no=fresh("false"),done=fresh("boolend");zeroCmp(0);bc(EQ,no);text("true");branch(done);label(no);text("false");label(done);}}
         void callStatement(Node n){String name=a.path(n.children.get(0));if(name.equals("io.print")||name.equals("io.println")){if(n.children.size()!=2)throw error(n,"expected one argument");print(n.children.get(1));if(name.equals("io.println"))text("\r\n");return;}if(name.equals("hardware.halt")){if(n.children.size()!=1)throw error(n,"halt takes no arguments");branch("halt");return;}expr(n);}
         void statement(Node n){switch(n.tag){
             case "program","block"->{for(Node x:n.children)statement(x);}
@@ -459,13 +501,66 @@ public final class Virelc {
             label("printarray");push(30);push(19);push(20);mov(19,0);ld(20,19,0);addi(19,19,8);text("[");
             label("printarray_loop");zeroCmp(20);bc(EQ,"printarray_end");ld(0,19,0);call("printnum");addi(19,19,8);subi(20,20,1);zeroCmp(20);bc(EQ,"printarray_end");text(", ");branch("printarray_loop");
             label("printarray_end");text("]");pop(20);pop(19);pop(30);emit(0xd65f03c0);
-            label("memory_trap");text("Virel trap: array bounds or heap capacity violation\r\n");branch("halt");
+            label("memory_trap");text("Virel trap: collection bounds or heap capacity violation\r\n");branch("halt");
+        }
+        // Strings have a private length/scalar layout, distinct from arrays in the type system.
+        void scalarByte(int shift,int prefix,boolean continuation){
+            imm(2,1L<<shift);udiv(3,11,2);
+            if(continuation){imm(2,64);udiv(4,3,2);msub(3,4,2,3);}
+            addi(0,3,prefix);call("putc");
+        }
+        void stringRuntime(){
+            label("string_from_cp");imm(3,0x10ffff);cmp(0,3);bc(HI,"unicode_trap");
+            imm(3,0xd800);cmp(0,3);bc(LO,"scalar_valid");imm(3,0xdfff);cmp(0,3);bc(HI,"scalar_valid");branch("unicode_trap");
+            label("scalar_valid");mov(1,0);imm(0,1);branch("array_fill");
+
+            // Concatenate the left x1 and right x0 immutable scalar sequences.
+            label("string_concat");mov(10,1);mov(12,0);mov(11,30);ld(13,10,0);ld(14,12,0);add(0,13,14);call("alloc_array");
+            addi(3,0,8);addi(10,10,8);addi(12,12,8);
+            label("concat_left");zeroCmp(13);bc(EQ,"concat_right");ld(4,10,0);st(4,3,0);addi(10,10,8);addi(3,3,8);subi(13,13,1);branch("concat_left");
+            label("concat_right");zeroCmp(14);bc(EQ,"concat_done");ld(4,12,0);st(4,3,0);addi(12,12,8);addi(3,3,8);subi(14,14,1);branch("concat_right");
+            label("concat_done");mov(30,11);emit(0xd65f03c0);
+
+            // x0 source, x1 start, x2 exclusive end. Unsigned comparisons also reject negatives.
+            label("string_slice");ld(3,0,0);cmp(2,3);bc(HI,"memory_trap");cmp(1,2);bc(HI,"memory_trap");
+            imm(3,8);madd(10,1,3,0);addi(10,10,8);sub(12,2,1);mov(11,30);mov(0,12);call("alloc_array");addi(3,0,8);
+            label("slice_loop");zeroCmp(12);bc(EQ,"slice_done");ld(4,10,0);st(4,3,0);addi(10,10,8);addi(3,3,8);subi(12,12,1);branch("slice_loop");
+            label("slice_done");mov(30,11);emit(0xd65f03c0);
+
+            // Search scalar sequences, including empty needle, with bounded comparisons.
+            label("string_index_of");ld(2,0,0);ld(3,1,0);cmp(3,2);bc(HI,"str_notfound");sub(4,2,3);imm(5,0);
+            addi(0,0,8);addi(1,1,8);imm(2,8);
+            label("str_search_outer");cmp(5,4);bc(HI,"str_notfound");madd(6,5,2,0);mov(7,1);mov(8,3);
+            label("str_search_inner");zeroCmp(8);bc(EQ,"str_found");ld(9,6,0);ld(10,7,0);cmp(9,10);bc(NE,"str_search_next");addi(6,6,8);addi(7,7,8);subi(8,8,1);branch("str_search_inner");
+            label("str_search_next");addi(5,5,1);branch("str_search_outer");
+            label("str_found");mov(0,5);emit(0xd65f03c0);label("str_notfound");imm(0,-1);emit(0xd65f03c0);
+
+            // Decimal conversion via unsigned magnitude, including signed i64 minimum.
+            label("int_to_string");mov(10,0);mov(11,30);imm(12,0);zeroCmp(10);bc(GE,"intstr_magnitude");sub(10,31,10);imm(12,1);
+            label("intstr_magnitude");imm(13,1);mov(14,10);imm(6,10);
+            label("intstr_count");udiv(14,14,6);zeroCmp(14);bc(EQ,"intstr_alloc");addi(13,13,1);branch("intstr_count");
+            label("intstr_alloc");add(0,13,12);call("alloc_array");ld(14,0,0);imm(3,8);madd(14,14,3,0);imm(6,10);
+            label("intstr_fill");udiv(7,10,6);msub(8,7,6,10);addi(8,8,'0');st(8,14,0);mov(10,7);subi(14,14,8);subi(13,13,1);zeroCmp(13);bc(NE,"intstr_fill");
+            zeroCmp(12);bc(EQ,"intstr_done");imm(8,'-');st(8,0,8);label("intstr_done");mov(30,11);emit(0xd65f03c0);
+
+            label("putcp");imm(2,0x80);cmp(0,2);bc(HS,"utf_multibyte");branch("putc");
+            label("utf_multibyte");mov(11,0);mov(14,30);imm(2,0x800);cmp(11,2);bc(HS,"utf_three_or_four");
+            scalarByte(6,0xc0,false);branch("utf_last");
+            label("utf_three_or_four");imm(2,0x10000);cmp(11,2);bc(HS,"utf_four");
+            scalarByte(12,0xe0,false);branch("utf_penultimate");
+            label("utf_four");scalarByte(18,0xf0,false);scalarByte(12,0x80,true);
+            label("utf_penultimate");scalarByte(6,0x80,true);
+            label("utf_last");scalarByte(0,0x80,true);mov(30,14);emit(0xd65f03c0);
+            label("printstring");push(30);push(19);push(20);mov(19,0);ld(20,19,0);addi(19,19,8);
+            label("printstring_loop");zeroCmp(20);bc(EQ,"printstring_done");ld(0,19,0);call("putcp");addi(19,19,8);subi(20,20,1);branch("printstring_loop");
+            label("printstring_done");pop(20);pop(19);pop(30);emit(0xd65f03c0);
+            label("unicode_trap");text("Virel trap: invalid Unicode scalar\r\n");branch("halt");
         }
         void runtime(){
             label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
             // Signed decimal formatting, unsigned absolute magnitude; handles Long.MIN_VALUE.
             label("printnum");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
-            arrayRuntime();
+            arrayRuntime();stringRuntime();
             label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
         }
         byte[] image(Node program){
@@ -529,7 +624,7 @@ public final class Virelc {
                 for(Node x:n.children.get(0).children)collect(m,x,inner,exported);
             }else if(n.tag.equals("func")||n.tag.equals("const")){
                 String q=qualify(scope,n.value), key=q+(n.tag.equals("func")?"/"+(n.children.size()-1):"");
-                if(Set.of("io.print","io.println","hardware.halt","array.fill").contains(q))throw fail(n,"reserved built-in name: "+q);
+                if(Set.of("io.print","io.println","hardware.halt","array.fill").contains(q)||RuntimeArm64.STRING_BUILTINS.containsKey(q))throw fail(n,"reserved built-in name: "+q);
                 Symbol sym=new Symbol(key,m.prefix+q,scope,exported,n);
                 if(m.own.putIfAbsent(key,sym)!=null||m.imported.containsKey(key))throw fail(n,"duplicate or imported definition: "+key);
                 definitions.add(new Definition(sym,m));

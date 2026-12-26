@@ -65,7 +65,7 @@ def trace(path):
             write(rd,arithmetic(read(rn,True),(w>>10)&0xfff,bool(w&0x40000000),False),True)
         elif w&0xffc00000==0xf1000000: # SUBS immediate / CMP
             write(rd,arithmetic(read(rn,True),(w>>10)&0xfff,True,True))
-        elif w&0xffe0fc00 in (0xab000000,0xeb000000,0xcb000000): # ADDS/SUBS/SUB reg
+        elif w&0xffe0fc00 in (0x8b000000,0xab000000,0xeb000000,0xcb000000): # ADDS/SUBS/SUB reg
             write(rd,arithmetic(read(rn),read(rm),bool(w&0x40000000),bool(w&0x20000000)))
         elif w&0xffff0fe0==0x9a9f07e0: write(rd,int(not cond((w>>12)&15))) # CSET alias
         elif w&0xffe0fc00==0x9b407c00: write(rd,(signed(read(rn))*signed(read(rm)))>>64) # SMULH

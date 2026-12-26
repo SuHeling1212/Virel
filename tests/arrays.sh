@@ -9,7 +9,7 @@ python3 tests/check_elf.py "$TMP/arrays.elf" '[1, 9, 3]\n[5, 2, 3]\n3\n9\ntrue\n
 checktrap() {
     printf '%s\n' "$1" > "$TMP/trap.vir"
     ./virelc --target arm64-virt-runtime "$TMP/trap.vir" -o "$TMP/trap.elf"
-    python3 tests/check_elf.py "$TMP/trap.elf" 'Virel trap: array bounds or heap capacity violation'
+    python3 tests/check_elf.py "$TMP/trap.elf" 'Virel trap: collection bounds or heap capacity violation'
 }
 checktrap 'a=[1]; io.println(a[-1])'
 checktrap 'a=[1]; io.println(a[1])'

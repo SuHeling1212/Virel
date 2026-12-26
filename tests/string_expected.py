@@ -1,0 +1,2 @@
+# Fixed UTF-8 UART expectation; escape all non-ASCII scalars.
+print('\u82cf\u9e64\u51cc\U0001f680\xe9\\n5\\n\U0001f680\\n\u9e64\u51cc\U0001f680\\n128640\\n\U0001f680\\n5\\n\u82cf\u9e64\u51cc\U0001f680\xe9!\\n\u82cf\u9e64\u51cc\U0001f680\xe942\\n-42\u82cf\u9e64\u51cc\U0001f680\xe9\\n\u82cf\u9e64\u51cc\U0001f680\xe9true\\n-9223372036854775808\\n0\\ntrue\\ntrue\\n\u82cf\u9e64\u51cc\U0001f680\xe9!\\n\xe9\\n\U0001f680\\n\\n2\\n-1\\n0\\ntrue\\nfalse\\n0\\n3\\n\x7f\\n\x80\\n\u07ff\\n\u0800\\n\uffff\\n\U00010000\\n\U0010ffff')
