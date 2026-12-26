@@ -66,3 +66,7 @@ check arm64-virt-runtime "$TMP/gc-stale.vir" 'Virel trap: destroyed object refer
 check arm64-virt-runtime examples/typed-arrays/kernel.vir "$(python3 tests/typed_array_expected.py)" 4096
 printf '%s\n' 'a=[[1]]; a[0][1]=2' > "$TMP/nested-bounds.vir"
 check arm64-virt-runtime "$TMP/nested-bounds.vir" 'Virel trap: collection bounds or heap capacity violation' 4096
+check arm64-virt-runtime examples/maps/kernel.vir "$(python3 tests/map_expected.py)" 4096
+printf '%s\n' 'a={"x":1}; io.println(a["b"])' > "$TMP/map-missing.vir"
+check arm64-virt-runtime "$TMP/map-missing.vir" 'Virel trap: missing map key' 4096
+check arm64-virt-runtime examples/maps/pressure.vir '{"x": 49, "a": 49, "b": 50, "c": 51, "d": 52}\ncdefghijklmnopqrstuvwxy' 4096

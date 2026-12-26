@@ -1,0 +1,13 @@
+func make(n) { return {"a":n,"b":n+1,"c":n+2,"d":n+3} }
+func tmp(n) { return "abcdefghijklmnopqrstuvwxyz"+string(n) }
+i=0
+m={}
+s=""
+while i<50 {
+    trash=array.fill(60,i)
+    m=map.merge({"x":i},make(i))
+    s=string.slice(tmp(i),2,25)
+    i++
+}
+io.println(m)
+io.println(s)

@@ -1,0 +1,27 @@
+m={"a":1,"b":2,"a":3}
+n=m
+m["c"]=4
+m["a"]+=5
+io.println(m)
+io.println(n)
+io.println(m["a"])
+io.println(#m)
+io.println(map.contains(m,"c"))
+io.println(map.get(m,"b"))
+io.println(map.keys(m))
+io.println(map.values(m))
+io.println(map.remove(m,"b"))
+io.println(map.merge(n,{"b":9,"d":10}))
+io.println(n=={"b":2,"a":3})
+for k in n { io.println(k) }
+a={"x":[1,2]}
+b=a
+a["x"][1]=9
+io.println(a)
+io.println(b)
+io.println(a==b)
+io.println(map.empty(""))
+class Box { m={"s":"a"} }
+x=new Box()
+x.m["s"]+="!"
+io.println(x)
