@@ -63,3 +63,6 @@ check arm64-virt-runtime "$TMP/stale-base.vir" 'Virel trap: destroyed object ref
 check arm64-virt-runtime examples/gc/kernel.vir '99\n123\n7\nfalse\nBox\nfalse' 4096
 printf '%s\n' 'class Box { x=7 }; a=new Box(); b=a; a.destroy(); i=0; while i<50 { scratch=array.fill(90,i); i++ }; io.println(b.x)' > "$TMP/gc-stale.vir"
 check arm64-virt-runtime "$TMP/gc-stale.vir" 'Virel trap: destroyed object reference' 4096
+check arm64-virt-runtime examples/typed-arrays/kernel.vir "$(python3 tests/typed_array_expected.py)" 4096
+printf '%s\n' 'a=[[1]]; a[0][1]=2' > "$TMP/nested-bounds.vir"
+check arm64-virt-runtime "$TMP/nested-bounds.vir" 'Virel trap: collection bounds or heap capacity violation' 4096

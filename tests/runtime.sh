@@ -73,3 +73,5 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/inheritance.sh
 
 ./tests/gc.sh
+
+./tests/typed_arrays.sh

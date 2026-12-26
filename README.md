@@ -129,3 +129,14 @@ The initial dispatch implementation is closed-world: all declared descendants re
 Arrays, strings and reference objects now share an automatically reclaimed, bounded heap. Allocation attempts the bump fast path, then free-list reuse and finally a stop-the-world, non-moving mark-and-sweep collection. The collector conservatively scans stack slots, saved registers and reachable payload words; only a validated allocated block's exact payload start can be marked. It handles cyclic graphs, coalesces adjacent freed blocks and reuses reclaimed memory. Existing live references keep their identity. A destroyed object remains invalid while any old reference survives, and its allocation is reclaimable only when unreachable. No source-visible pointer or manual free is introduced.
 
 The default allocation region is 16 MiB including block metadata. For small-heap tests, `--heap-bytes N` accepts 1024 through 16777216 bytes in multiples of eight; collector metadata occupies separate reserved memory. The collector is conservative: numeric words coinciding with valid allocation starts and stale stack slots can retain unused blocks. Exhaustion/fragmentation still traps. This is single-threaded, bounded bare-metal runtime memory management; not a precise collector, MMU, process isolation or kernel virtual-memory allocator. Earlier sections describe their historical milestones.
+
+## P3g: generalized typed arrays
+
+```sh
+./virelc --target arm64-virt-runtime examples/typed-arrays/kernel.vir -o build/typed-arrays.elf
+./tests/typed_arrays.sh
+```
+
+Array element shapes are inferred, including booleans, strings, class references and nested arrays (up to 32 type nesting levels). An empty literal `[]` retains its integer-array type; use `array.fill(0, value)` for another typed empty array. Arrays are homogeneous and invariant; compatible descendants can occupy base-class element slots. Arrays can be passed/returned by specialized functions, iterated, compared structurally, and printed with actual elements (object elements compare identity). Generic representations quote strings, reuse object cycle detection and bound individual nested collections to 256 elements and generic depth to eight.
+
+Index assignments to local variables and object fields now support arbitrary nested array paths: indices are evaluated once, left to right, bounds are checked before the new value is evaluated, and the changed leaf and every containing array are copied before the result is published. Field receivers are checked again before publication. Arrays retain value semantics while contained class references preserve object identity. The automatic collector handles mixed reference payloads including unreachable object/array cycles. Heterogeneous arrays, array transformations beyond fill, first-class functions, Map, and arbitrary-precision arithmetic remain pending.

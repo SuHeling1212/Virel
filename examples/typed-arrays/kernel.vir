@@ -1,0 +1,24 @@
+class Box { v=1; list=[[1,2],[3,4]] }
+func echo(x) { return x }
+a=[[1,2],[3,4]]
+b=a
+a[0][1]=9
+io.println(a)
+io.println(b)
+io.println(a==b)
+io.println(b==[[1,2],[3,4]])
+s=["hello","世界"]
+t=echo(s)
+s[1]+="!"
+io.println(s)
+io.println(t)
+io.println(t==["hello","世界"])
+flags=[true,false]
+for flag in flags { io.println(flag) }
+x=new Box()
+y=array.fill(2,x)
+y[1].v=7
+io.println(y)
+x.list[1][0]+=8
+io.println(x.list)
+io.println(y==[x,x])

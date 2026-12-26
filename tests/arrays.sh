@@ -26,7 +26,7 @@ reject() {
     fi
     test ! -e "$TMP/bad.elf"
 }
-reject 'a=[true]'
+reject 'a=[true,1]'
 reject 'a=[1]; io.println(a[true])'
 reject 'a=[1]; a[0]=false'
 reject 'a=[1]; io.println(a+1)'

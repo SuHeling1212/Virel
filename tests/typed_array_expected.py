@@ -1,0 +1,1 @@
+print(r'[[1, 9], [3, 4]]\n[[1, 2], [3, 4]]\nfalse\ntrue\n["hello", "世界!"]\n["hello", "世界"]\ntrue\ntrue\nfalse\n[Box { v: 7, list: [[1, 2], [3, 4]] }, Box { v: 7, list: [[1, 2], [3, 4]] }]\n[[1, 2], [11, 4]]\ntrue')
