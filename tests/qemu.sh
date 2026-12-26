@@ -70,3 +70,4 @@ check arm64-virt-runtime examples/maps/kernel.vir "$(python3 tests/map_expected.
 printf '%s\n' 'a={"x":1}; io.println(a["b"])' > "$TMP/map-missing.vir"
 check arm64-virt-runtime "$TMP/map-missing.vir" 'Virel trap: missing map key' 4096
 check arm64-virt-runtime examples/maps/pressure.vir '{"x": 49, "a": 49, "b": 50, "c": 51, "d": 52}\ncdefghijklmnopqrstuvwxy' 4096
+check arm64-virt-runtime examples/numbers/representation.vir "$(python3 tests/number_rep_expected.py)" 4096

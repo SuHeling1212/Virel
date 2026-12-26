@@ -77,3 +77,5 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/typed_arrays.sh
 
 ./tests/maps.sh
+
+./tests/number_rep.sh

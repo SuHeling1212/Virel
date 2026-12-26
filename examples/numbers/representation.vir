@@ -1,0 +1,32 @@
+class NumberBox { value=4611686018427387903 }
+func identity(v) { return v }
+a=4611686018427387903
+b=identity(a+1)
+c=-4611686018427387904
+d=c-1
+e=9223372036854775807
+f=-9223372036854775808
+io.println(a)
+io.println(b)
+io.println(c)
+io.println(d)
+io.println(e)
+io.println(f)
+io.println(b-1==a)
+io.println(d+1==c)
+io.println(b>a and d<c)
+io.println([b,d,e,f]==[4611686018427387904,-4611686018427387905,9223372036854775807,-9223372036854775808])
+io.println({"b":b}=={"b":4611686018427387904})
+io.println(string(f))
+n=new NumberBox()
+io.println(n.value++)
+io.println(++n.value)
+i=0
+while i<80 {
+    buf=array.fill(50,i)
+    boxed=e-i
+    i++
+}
+io.println(n)
+io.println(b)
+io.println(d)

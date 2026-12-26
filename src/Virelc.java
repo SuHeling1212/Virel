@@ -231,7 +231,7 @@ public final class Virelc {
             if(first==null)return next;if(first==Ty.UNKNOWN||next==Ty.UNKNOWN)return Ty.UNKNOWN;
             require(next,first,n);return first;
         }
-        String equalLabel(Ty t){if(t.mapValue!=null)return mapEqLabels.computeIfAbsent(t,k->fresh("map_eq"));return t.element==null||t.element==Ty.INT||t.element==Ty.BOOL||t.element.klass!=null?"array_equal":arrayEqLabels.computeIfAbsent(t,k->fresh("typed_eq"));}
+        String equalLabel(Ty t){if(t.mapValue!=null)return mapEqLabels.computeIfAbsent(t,k->fresh("map_eq"));return t.element==null||t.element==Ty.BOOL||t.element.klass!=null?"array_equal":arrayEqLabels.computeIfAbsent(t,k->fresh("typed_eq"));}
         String arrayPrintLabel(Ty t){if(t.mapValue!=null)return mapPrintLabels.computeIfAbsent(t,k->fresh("map_print"));return t==Ty.ARRAY?"print_object_array":arrayPrintLabels.computeIfAbsent(t,k->fresh("typed_print"));}
         record Field(String name,Node initial,Ty type,int offset,boolean exported,Klass owner){}
         record Method(String name,String key,Function function,boolean exported){}
@@ -298,7 +298,8 @@ public final class Virelc {
         void bind(String name,Ty t,Node n){if(name.equals("this"))throw error(n,"cannot rebind this");requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&!assignable(t,prev))throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));assigned.add(name);}
         Ty load(String name,Node n){if(!assigned.contains(name))throw error(n,"variable not definitely assigned: "+name);ld(0,29,slot(name,n));return types.get(name);}
         long asI64(Object v,Node n){if(!(v instanceof BigInteger x))throw error(n,"expected integer");try{return x.longValueExact();}catch(ArithmeticException ex){throw error(n,"runtime arbitrary precision is not implemented in P2b; exact checked i64 value required");}}
-        Ty value(Object v,Node n){if(v instanceof BigInteger){imm(0,asI64(v,n));return Ty.INT;}if(v instanceof Boolean q){imm(0,q?1:0);return Ty.BOOL;}if(v instanceof String str){stringLiteral(str,n);return Ty.STRING;}throw error(n,"runtime object not implemented");}
+        void numberLiteral(long x){if(x>=-(1L<<62)&&x<(1L<<62))imm(0,(x<<1)|1);else{imm(0,x);call("num_encode");}}
+        Ty value(Object v,Node n){if(v instanceof BigInteger){numberLiteral(asI64(v,n));return Ty.INT;}if(v instanceof Boolean q){imm(0,q?1:0);return Ty.BOOL;}if(v instanceof String str){stringLiteral(str,n);return Ty.STRING;}throw error(n,"runtime object not implemented");}
         Ty expr(Node n){return switch(n.tag){
             case "number" -> value(a.evaluate(n),n);
             case "boolean" -> value(Boolean.valueOf(n.value),n);
@@ -338,9 +339,10 @@ public final class Virelc {
             require(t,f.type,n);pop(1);alive(1);st(0,1,f.offset);
         }
         Ty fieldIncrement(Node n,Node l){
-            Klass k=klass(expr(l.children.get(0)),l);Field f=field(fieldClass(l,k,currentClass),l.value,currentClass,l);require(f.type,Ty.INT,n);alive(0);mov(2,0);ld(0,2,f.offset);
-            if(n.tag.equals("postfix"))push(0);imm(1,1);emit((n.value.equals("++")?0xab000000:0xeb000000)|(1<<16));bc(VS,"trap");st(0,2,f.offset);
-            if(n.tag.equals("postfix"))pop(0);return Ty.INT;
+            Klass k=klass(expr(l.children.get(0)),l);Field f=field(fieldClass(l,k,currentClass),l.value,currentClass,l);require(f.type,Ty.INT,n);alive(0);push(0);ld(0,0,f.offset);
+            boolean post=n.tag.equals("postfix");if(post)push(0);
+            mov(1,0);numberLiteral(1);bop(n.value.equals("++")?"+":"-",Ty.INT,Ty.INT,n);
+            ld(1,31,post?16:0);alive(1);st(0,1,f.offset);if(post)pop(0);addi(31,31,16);return Ty.INT;
         }
         Ty newObject(Node n){
             Klass k=namedClass(n);int count=n.children.size();Method init=k.methods.get("init/"+count);
@@ -513,7 +515,7 @@ public final class Virelc {
         }
         Ty index(Node n){
             Ty base=expr(n.children.get(0));Ty element=indexType(base,n);push(0);
-            require(expr(n.children.get(1)),base.mapValue==null?Ty.INT:Ty.STRING,n);mov(1,0);pop(0);call(base.mapValue==null?"array_get":"map_get");if(base==Ty.STRING)call("string_from_cp");return element;
+            require(expr(n.children.get(1)),base.mapValue==null?Ty.INT:Ty.STRING,n);if(base.mapValue==null)call("num_decode");mov(1,0);pop(0);call(base.mapValue==null?"array_get":"map_get");if(base==Ty.STRING)call("string_from_cp");return element;
         }
         void indexAssign(Node n,Node l,Node r){
             List<Node> indices=new ArrayList<>();List<Ty> containers=new ArrayList<>();Node root=l;
@@ -529,7 +531,7 @@ public final class Virelc {
                 Node i=indices.get(j);Ty container=leaf;containers.add(container);
                 if(container.element==null&&container.mapValue==null)throw error(i,"collection mutation requires a mutable array or map value");
                 boolean map=container.mapValue!=null;leaf=map?container.mapValue:container.element;push(0);
-                require(expr(i),map?Ty.STRING:Ty.INT,i);push(0);
+                require(expr(i),map?Ty.STRING:Ty.INT,i);if(!map)call("num_decode");push(0);
                 if(!map||j!=indices.size()-1||!n.value.equals("=")){mov(1,0);ld(0,31,16);call(map?"map_get":"array_get");}
             }
             Ty actual;
@@ -551,22 +553,27 @@ public final class Virelc {
             label(exit);assigned=before;assigned.remove(arr);assigned.remove(i);
         }
         Ty unary(Node n){Node x=n.children.get(0);String op=n.value;
-            if(op.equals("++")||op.equals("--")){if(x.tag.equals("member")||x.tag.equals("supermember"))return fieldIncrement(n,x);if(!x.tag.equals("name"))throw error(n,"P2b increment needs a local variable");require(load(x.value,x),Ty.INT,x);if(n.tag.equals("postfix"))push(0);imm(1,1);emit((op.equals("++")?0xab000000:0xeb000000)|(1<<16));bc(VS,"trap");bind(x.value,Ty.INT,x);if(n.tag.equals("postfix"))pop(0);return Ty.INT;}
+            if(op.equals("++")||op.equals("--")){
+                if(x.tag.equals("member")||x.tag.equals("supermember"))return fieldIncrement(n,x);
+                if(!x.tag.equals("name"))throw error(n,"increment needs a local variable");
+                require(load(x.value,x),Ty.INT,x);if(n.tag.equals("postfix"))push(0);
+                mov(1,0);numberLiteral(1);bop(op.equals("++")?"+":"-",Ty.INT,Ty.INT,n);bind(x.value,Ty.INT,x);if(n.tag.equals("postfix"))pop(0);return Ty.INT;
+            }
             if(op.equals("-")&&x.tag.equals("number"))return value(a.integer(a.evaluate(x),x).negate(),n);
-            Ty t=expr(x);if(op.equals("#")){if(t.element==null&&t.mapValue==null&&t!=Ty.STRING)throw error(n,"length requires collection or string");ld(0,0,0);if(t.mapValue!=null){imm(1,2);udiv(0,0,1);}return Ty.INT;}switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);emit(0xeb0003e0);bc(VS,"trap");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
+            Ty t=expr(x);if(op.equals("#")){if(t.element==null&&t.mapValue==null&&t!=Ty.STRING)throw error(n,"length requires collection or string");ld(0,0,0);if(t.mapValue!=null){imm(1,2);udiv(0,0,1);}call("num_encode");return Ty.INT;}switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);call("num_decode");emit(0xeb0003e0);bc(VS,"trap");call("num_encode");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
         }
         Ty binary(Node n){String op=n.value;Ty l=expr(n.children.get(0));
             if(op.equals("and")||op.equals("or")){require(l,Ty.BOOL,n);String done=fresh("short");zeroCmp(0);bc(op.equals("and")?EQ:NE,done);require(expr(n.children.get(1)),Ty.BOOL,n);label(done);return Ty.BOOL;}
             push(0);Ty r=expr(n.children.get(1));pop(1);return bop(op,l,r,n);
         }
         Ty bop(String op,Ty l,Ty r,Node n){
-            if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);if(l.klass==null||r.klass==null||!assignable(l,r))require(r,l,n);if(l.element!=null||l.mapValue!=null||l==Ty.STRING){call(equalLabel(l));if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
+            if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);if(l.klass==null||r.klass==null||!assignable(l,r))require(r,l,n);if(l==Ty.INT){call("num_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}if(l.element!=null||l.mapValue!=null||l==Ty.STRING){call(equalLabel(l));if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
             if(op.equals("+")&&(l==Ty.STRING||r==Ty.STRING)){
                 if(r!=Ty.STRING){push(1);toStringValue(r,n);pop(1);}
                 if(l!=Ty.STRING){push(0);mov(0,1);toStringValue(l,n);mov(1,0);pop(0);}
                 call("string_concat");return Ty.STRING;
             }
-            require(l,Ty.INT,n);require(r,Ty.INT,n);
+            require(l,Ty.INT,n);require(r,Ty.INT,n);unpackPair();
             switch(op){
                 case "+"->{emit(0xab000020);bc(VS,"trap");}
                 case "-"->{emit(0xeb000020);bc(VS,"trap");}
@@ -574,26 +581,27 @@ public final class Virelc {
                 case "/","%"->{zeroCmp(0);bc(EQ,"trap");if(op.equals("%")){zeroCmp(0);bc(MI,"trap");zeroCmp(1);bc(MI,"trap");}else{String safe=fresh("div");imm(2,Long.MIN_VALUE);cmp(1,2);bc(NE,safe);imm(2,-1);cmp(0,2);bc(EQ,"trap");label(safe);}emit(0x9ac00c22);emit(0x9b008443);if(op.equals("/")){zeroCmp(3);bc(NE,"trap");mov(0,2);}else mov(0,3);}
                 case "<",">","<=",">="->{cmp(1,0);cset(0,switch(op){case "<"->LT;case ">"->GT;case "<="->LE;default->GE;});return Ty.BOOL;}
                 default->throw error(n,"unsupported runtime operator: "+op);
-            }return Ty.INT;
+            }call("num_encode");return Ty.INT;
         }
+        void unpackPair(){push(1);call("num_decode");push(0);ld(0,31,16);call("num_decode");mov(1,0);pop(0);addi(31,31,16);}
         Ty invoke(Node n){
             String name=a.path(n.children.get(0));int count=n.children.size()-1;
             if(STRING_BUILTINS.containsKey(name)){
                 if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
                 if(name.equals("string")){Ty t=expr(n.children.get(1));toStringValue(t,n);return Ty.STRING;}
-                if(name.equals("string.fromCodePoint")){require(expr(n.children.get(1)),Ty.INT,n);call("string_from_cp");return Ty.STRING;}
+                if(name.equals("string.fromCodePoint")){require(expr(n.children.get(1)),Ty.INT,n);call("num_decode");call("string_from_cp");return Ty.STRING;}
                 require(expr(n.children.get(1)),Ty.STRING,n);
-                if(name.equals("string.length")){ld(0,0,0);return Ty.INT;}
+                if(name.equals("string.length")){ld(0,0,0);call("num_encode");return Ty.INT;}
                 push(0);
                 if(name.equals("string.indexOf")||name.equals("string.contains")){
                     require(expr(n.children.get(2)),Ty.STRING,n);mov(1,0);pop(0);call("string_index_of");
-                    if(name.equals("string.contains")){zeroCmp(0);cset(0,GE);return Ty.BOOL;}return Ty.INT;
+                    if(name.equals("string.contains")){zeroCmp(0);cset(0,GE);return Ty.BOOL;}call("num_encode");return Ty.INT;
                 }
-                require(expr(n.children.get(2)),Ty.INT,n);
-                if(name.equals("string.codePointAt")){mov(1,0);pop(0);call("array_get");return Ty.INT;}
-                push(0);require(expr(n.children.get(3)),Ty.INT,n);mov(2,0);pop(1);pop(0);call("string_slice");return Ty.STRING;
+                require(expr(n.children.get(2)),Ty.INT,n);call("num_decode");
+                if(name.equals("string.codePointAt")){mov(1,0);pop(0);call("array_get");call("num_encode");return Ty.INT;}
+                push(0);require(expr(n.children.get(3)),Ty.INT,n);call("num_decode");mov(2,0);pop(1);pop(0);call("string_slice");return Ty.STRING;
             }
-            if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and value");require(expr(n.children.get(1)),Ty.INT,n);push(0);Ty t=expr(n.children.get(2));requireValue(t,n);mov(1,0);pop(0);call("array_fill");return arrayOf(t,n);}
+            if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and value");require(expr(n.children.get(1)),Ty.INT,n);call("num_decode");push(0);Ty t=expr(n.children.get(2));requireValue(t,n);mov(1,0);pop(0);call("array_fill");return arrayOf(t,n);}
             if(MAP_BUILTINS.containsKey(name)){
                 if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
                 List<Ty> args=new ArrayList<>();for(int i=1;i<n.children.size();i++){Ty t=expr(n.children.get(i));requireValue(t,n);args.add(t);push(0);}
@@ -919,7 +927,7 @@ public final class Virelc {
                 Ty element=entry.getKey().element;String loop=fresh("eqloop"),no=fresh("eqno"),yes=fresh("eqyes"),done=fresh("eqdone");
                 label(entry.getValue());push(30);push(19);push(20);push(21);mov(19,0);mov(20,1);
                 ld(21,19,0);ld(2,20,0);cmp(21,2);bc(NE,no);addi(19,19,8);addi(20,20,8);
-                label(loop);zeroCmp(21);bc(EQ,yes);ld(0,19,0);ld(1,20,0);call(equalLabel(element));zeroCmp(0);bc(EQ,no);
+                label(loop);zeroCmp(21);bc(EQ,yes);ld(0,19,0);ld(1,20,0);call(element==Ty.INT?"num_equal":equalLabel(element));zeroCmp(0);bc(EQ,no);
                 addi(19,19,8);addi(20,20,8);subi(21,21,1);branch(loop);
                 label(no);imm(0,0);branch(done);label(yes);imm(0,1);label(done);pop(21);pop(20);pop(19);pop(30);emit(0xd65f03c0);
             }
@@ -973,7 +981,7 @@ public final class Virelc {
                 Ty v=entry.getKey().mapValue;String loop=fresh("map_eq_loop"),yes=fresh("map_eq_yes"),no=fresh("map_eq_no"),done=fresh("map_eq_done");
                 label(entry.getValue());push(30);push(19);push(20);push(21);mov(19,0);mov(20,1);ld(21,19,0);ld(2,20,0);cmp(21,2);bc(NE,no);addi(20,20,8);
                 label(loop);zeroCmp(21);bc(EQ,yes);mov(0,19);ld(1,20,0);call("map_find");zeroCmp(0);bc(MI,no);imm(3,8);madd(0,0,3,19);ld(0,0,16);ld(1,20,8);
-                if(v==Ty.STRING||childType(v)!=null){call(equalLabel(v));zeroCmp(0);bc(EQ,no);}else{cmp(0,1);bc(NE,no);}
+                if(v==Ty.INT||v==Ty.STRING||childType(v)!=null){call(v==Ty.INT?"num_equal":equalLabel(v));zeroCmp(0);bc(EQ,no);}else{cmp(0,1);bc(NE,no);}
                 addi(20,20,16);subi(21,21,2);branch(loop);label(no);imm(0,0);branch(done);label(yes);imm(0,1);label(done);pop(21);pop(20);pop(19);pop(30);emit(0xd65f03c0);
             }
             for(var entry:mapPrintLabels.entrySet()){
@@ -1020,7 +1028,7 @@ public final class Virelc {
             label("str_found");mov(0,5);emit(0xd65f03c0);label("str_notfound");imm(0,-1);emit(0xd65f03c0);
 
             // Decimal conversion via unsigned magnitude, including signed i64 minimum.
-            label("int_to_string");mov(10,0);mov(11,30);imm(12,0);zeroCmp(10);bc(GE,"intstr_magnitude");sub(10,31,10);imm(12,1);
+            label("int_to_string");push(30);call("num_decode");pop(30);label("raw_to_string");mov(10,0);mov(11,30);imm(12,0);zeroCmp(10);bc(GE,"intstr_magnitude");sub(10,31,10);imm(12,1);
             label("intstr_magnitude");imm(13,1);mov(14,10);imm(6,10);
             label("intstr_count");udiv(14,14,6);zeroCmp(14);bc(EQ,"intstr_alloc");addi(13,13,1);branch("intstr_count");
             label("intstr_alloc");add(0,13,12);call("alloc_array");ld(14,0,0);imm(3,8);madd(14,14,3,0);imm(6,10);
@@ -1040,11 +1048,25 @@ public final class Virelc {
             label("printstring_done");pop(20);pop(19);pop(30);emit(0xd65f03c0);
             label("unicode_trap");text("Virel trap: invalid Unicode scalar\r\n");branch("halt");
         }
+        // Numbers use tagged signed 63-bit immediates, or an aligned hidden reference
+        // to [sign, limb count, little-endian base-2^32 limbs...].
+        // P3i1 establishes the representation while arithmetic is still checked i64.
+        void numberRuntime(){
+            label("num_encode");imm(1,-(1L<<62));cmp(0,1);bc(LT,"num_encode_box");imm(1,(1L<<62)-1);cmp(0,1);bc(GT,"num_encode_box");
+            add(0,0,0);addi(0,0,1);emit(0xd65f03c0);
+            label("num_encode_box");push(30);push(19);push(20);mov(19,0);imm(20,1);zeroCmp(19);bc(GE,"num_encode_mag");imm(20,-1);sub(19,31,19);
+            label("num_encode_mag");imm(0,3);call("alloc_array");st(20,0,0);imm(1,2);st(1,0,8);imm(1,0xffffffffL);andReg(2,19,1);st(2,0,16);imm(1,1L<<32);udiv(2,19,1);st(2,0,24);
+            pop(20);pop(19);pop(30);emit(0xd65f03c0);
+            label("num_decode");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"num_decode_box");emit(0x9341fc00);emit(0xd65f03c0);
+            label("num_decode_box");ld(1,0,8);imm(2,2);cmp(1,2);bc(NE,"trap");ld(1,0,0);ld(2,0,16);ld(3,0,24);imm(4,1L<<32);madd(0,3,4,2);
+            zeroCmp(1);bc(GE,"num_dec_positive");sub(0,31,0);label("num_dec_positive");emit(0xd65f03c0);
+            label("num_equal");push(30);unpackPair();cmp(1,0);cset(0,EQ);pop(30);emit(0xd65f03c0);
+        }
         void runtime(){
             label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
             // Signed decimal formatting, unsigned absolute magnitude; handles Long.MIN_VALUE.
-            label("printnum");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
-            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();
+            label("printnum");push(30);call("num_decode");pop(30);label("print_raw");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
+            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();
             label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
         }
         byte[] image(Node program){

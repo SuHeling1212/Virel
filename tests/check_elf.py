@@ -74,7 +74,7 @@ def trace(path):
         elif w&0xffe0fc00==0x9b407c00: write(rd,(signed(read(rn))*signed(read(rm)))>>64) # SMULH
         elif w&0xffe08000 in (0x9b000000,0x9b008000): # MADD/MSUB
             product=read(rn)*read(rm);write(rd,read(ra)-product if w&0x8000 else read(ra)+product)
-        elif w&0xfffffc00==0x937ffc00: write(rd,signed(read(rn))>>63) # ASR #63
+        elif w&0xffc0fc00==0x9340fc00: write(rd,signed(read(rn))>>((w>>16)&63)) # ASR immediate (SBFM alias)
         elif w&0xffe0fc00 in (0x9ac00800,0x9ac00c00): # UDIV / SDIV
             l,r=read(rn),read(rm)
             if w&0x400: l,r=signed(l),signed(r);q=(abs(l)//abs(r))*(-1 if (l<0) != (r<0) else 1) if r else 0
