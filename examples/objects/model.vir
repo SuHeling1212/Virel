@@ -1,0 +1,20 @@
+namespace model {
+    class Counter {
+        value = 0
+        private secret = 99
+        label = "counter"
+        init(initial) { this.value = initial }
+        func add() { this.value++ }
+        func add(n) { this.value += n }
+        func get() { return this.value }
+        private func internal() { return this.secret }
+        func inspect() { return this.internal() }
+        func self() { return this }
+    }
+    class Holder {
+        item = new Counter(2)
+        data = [1,2]
+        message = "a\"b\0"
+        func current() { return this.item }
+    }
+}

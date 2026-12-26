@@ -2,6 +2,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
+./tools/build-bootstrap.sh >/dev/null
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 ./virelc --self-test
@@ -66,3 +67,5 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/generics.sh
 
 ./tests/strings.sh
+
+./tests/objects.sh

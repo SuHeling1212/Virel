@@ -49,3 +49,6 @@ printf '%s\n' 's="a"; io.println(s[1])' > "$TMP/string-bounds.vir"
 check arm64-virt-runtime "$TMP/string-bounds.vir" 'Virel trap: collection bounds or heap capacity violation'
 printf '%s\n' 'io.println(string.fromCodePoint(55296))' > "$TMP/unicode.vir"
 check arm64-virt-runtime "$TMP/unicode.vir" 'Virel trap: invalid Unicode scalar'
+check arm64-virt-runtime examples/objects/kernel.vir "$(python3 tests/object_expected.py)"
+printf '%s\n' 'class C { x=1 }; a=new C(); b=a; a.destroy(); io.println(b.x)' > "$TMP/object-stale.vir"
+check arm64-virt-runtime "$TMP/object-stale.vir" 'Virel trap: destroyed object reference'
