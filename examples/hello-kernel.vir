@@ -1,0 +1,7 @@
+// First freestanding bootstrap: compile-time exact integer and literal serial output.
+const MESSAGE = "Hello from Virel!"
+const CHECK = 2 ** 8
+if (CHECK == 256) {
+    io.println(MESSAGE)
+}
+hardware.halt()

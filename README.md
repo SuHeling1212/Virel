@@ -20,3 +20,16 @@ Requires Java 21 with `jdk.compiler`. No Maven/Gradle or third-party jars.
 ```
 
 `--parse` validates syntax only, not types or program safety.
+
+## Experimental ARM64 bare-metal bootstrap (P2a)
+
+```sh
+mkdir -p build
+./virelc --target arm64-virt examples/hello-kernel.vir -o build/kernel.elf
+readelf -h -l build/kernel.elf
+python3 tests/check_elf.py build/kernel.elf 'Hello from Virel!'
+# Run on a machine with QEMU installed; not verified in the current cloud executor:
+qemu-system-aarch64 -M virt -cpu cortex-a57 -m 128M -nographic -kernel build/kernel.elf
+```
+
+A deliberately small, dependency-free direct AArch64 encoder emits an ELF64 executable at 0x40080000 and uses QEMU virt PL011 at 0x09000000. LLVM integration remains a roadmap item; the bootstrap does not silently require it. The native subset supports exact compile-time integer/string/boolean values, `const`, compile-time `if`, `io.print`, `io.println`, and `hardware.halt`. All other executed statements and unsupported operations are rejected; the broader grammar is currently parse-only. This is not yet a general kernel compiler. The Python test is an independent instruction-subset tracer—not QEMU or hardware execution.
