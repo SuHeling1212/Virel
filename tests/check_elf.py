@@ -1,53 +1,89 @@
-"""Independent small instruction tracer for P2 emitted subset, not a hardware emulator."""
+"""Small independent instruction-subset tracer, not QEMU or real hardware."""
 import struct, sys
 from pathlib import Path
-b = Path(sys.argv[1]).read_bytes()
-assert b[:7] == b'\x7fELF\x02\x01\x01'
-assert struct.unpack_from('<H', b, 18)[0] == 183
-entry, phoff = struct.unpack_from('<QQ', b, 24)
-typ, flags, off, va, pa, filesz, memsz, align = struct.unpack_from('<IIQQQQQQ', b, phoff)
-assert typ == 1 and flags == 5 and va == pa == entry and filesz == memsz
-assert off % align == va % align
-reg = [0]*32
-pc = entry
-uart = 0x09000000
-output = bytearray()
-mmio = {}
-wait_reads = 0
-for step in range(100_000):
-    assert va <= pc <= va+filesz-4 and pc % 4 == 0
-    w, = struct.unpack_from('<I', b, off + pc - va)
-    rd = w & 31
-    rn = (w>>5)&31
-    oldpc = pc
-    pc += 4
-    if w & 0xff800000 == 0xd2800000: # MOVZ
-        reg[rd] = ((w>>5)&0xffff) << (16*((w>>21)&3))
-    elif w & 0xff800000 == 0xf2800000: # MOVK
-        shift = 16*((w>>21)&3)
-        reg[rd] = (reg[rd] & ~(0xffff<<shift)) | (((w>>5)&0xffff)<<shift)
-    elif w & 0xffc00000 == 0xb9000000: # STR W
-        addr = reg[rn]+4*((w>>10)&0xfff)
-        assert uart <= addr < uart+0x1000
-        value = reg[rd]&0xffffffff
-        if addr == uart:
-            assert mmio[uart+0x30]&0x101==0x101
-            output.append(value&255)
-        else: mmio[addr]=value
-    elif w & 0xffc00000 == 0xb9400000: # LDR W
-        addr=reg[rn]+4*((w>>10)&0xfff)
-        assert addr == uart+0x18
-        # Exercise the FIFO-full branch, not just the fallthrough.
-        reg[rd] = 0x20 if wait_reads%2==0 else 0
-        wait_reads+=1
-    elif w & 0xff000000 == 0x37000000: # TBNZ W
-        bit=(w>>19)&31
-        offset=(w>>5)&0x3fff
-        if offset&0x2000: offset-=0x4000
-        if reg[rd] & (1<<bit): pc=oldpc+4*offset
-    elif w == 0xd503205f: # WFE, terminal bootstrap state
-        break
-    else: raise AssertionError(f'unsupported instruction {w:08x} at {oldpc:016x}')
-else: raise AssertionError('instruction budget exhausted')
-assert output == (sys.argv[2]+'\r\n').encode(), output
-print('Instruction trace: emitted UART bytes =', repr(bytes(output)), '; FIFO-full branch exercised. No QEMU execution claimed.')
+
+def signed(x,bits=64):
+    x &= (1<<bits)-1
+    return x-(1<<bits) if x&(1<<(bits-1)) else x
+MASK=(1<<64)-1
+
+def trace(path):
+    b=Path(path).read_bytes()
+    assert b[:7]==b'\x7fELF\x02\x01\x01'
+    assert struct.unpack_from('<H',b,18)[0]==183
+    entry,phoff=struct.unpack_from('<QQ',b,24)
+    typ,flags,off,va,pa,filesz,memsz,align=struct.unpack_from('<IIQQQQQQ',b,phoff)
+    assert typ==1 and flags==5 and va==pa==entry and filesz==memsz
+    assert off%align==va%align and off+filesz<=len(b)
+    reg=[0]*31; sp=0; pc=entry; output=bytearray(); mmio={}; stack={}; wait_reads=0
+    nzcv=[False]*4
+    def read(r,stackreg=False): return (sp if stackreg else 0) if r==31 else reg[r]
+    def write(r,v,stackreg=False):
+        nonlocal sp
+        v&=MASK
+        if r==31:
+            if stackreg: sp=v
+        else: reg[r]=v
+    def arithmetic(l,r,subtract,setflags):
+        exact=l-r if subtract else l+r
+        value=exact&MASK
+        if setflags:
+            sx=signed(l)-signed(r) if subtract else signed(l)+signed(r)
+            nzcv[:]=[bool(value>>63),value==0,l>=r if subtract else exact>MASK,not(-(1<<63)<=sx<(1<<63))]
+        return value
+    def cond(c):
+        n,z,carry,v=nzcv
+        return (z,not z,carry,not carry,n,not n,v,not v,carry and not z,not carry or z,n==v,n!=v,not z and n==v,z or n!=v,True,True)[c]
+    for _ in range(1_000_000):
+        assert va<=pc<=va+filesz-4 and pc%4==0,hex(pc)
+        w,=struct.unpack_from('<I',b,off+pc-va);rd=w&31;rn=(w>>5)&31;rm=(w>>16)&31;ra=(w>>10)&31;oldpc=pc;pc+=4
+        if w&0xff800000==0xd2800000: write(rd,((w>>5)&0xffff)<<(16*((w>>21)&3))) # MOVZ
+        elif w&0xff800000==0xf2800000: # MOVK
+            shift=16*((w>>21)&3);write(rd,(read(rd)&~(0xffff<<shift))|(((w>>5)&0xffff)<<shift))
+        elif w&0xffc00000==0xb9000000: # STR W MMIO
+            addr=read(rn,True)+4*((w>>10)&0xfff);assert 0x09000000<=addr<0x09001000
+            v=read(rd)&0xffffffff
+            if addr==0x09000000:
+                assert mmio[0x09000030]&0x101==0x101;output.append(v&255)
+            else: mmio[addr]=v
+        elif w&0xffc00000==0xb9400000: # LDR W MMIO
+            assert read(rn,True)+4*((w>>10)&0xfff)==0x09000018
+            write(rd,0x20 if wait_reads%2==0 else 0);wait_reads+=1
+        elif (w&0xffc00000) in (0xf9000000,0xf9400000): # STR/LDR X stack
+            addr=read(rn,True)+8*((w>>10)&0xfff);assert 0x40f00000<=addr<0x41000000 and addr%8==0,hex(addr)
+            if w&0xffc00000==0xf9000000: stack[addr]=read(rd)
+            else: write(rd,stack[addr])
+        elif w&0xff000000==0x37000000: # TBNZ W
+            if read(rd)&(1<<((w>>19)&31)): pc=oldpc+4*signed((w>>5)&0x3fff,14)
+        elif w&0x7c000000==0x14000000: # B/BL
+            if w>>31: write(30,pc)
+            pc=oldpc+4*signed(w&0x03ffffff,26)
+        elif w&0xff000010==0x54000000: # B.cond
+            if cond(w&15): pc=oldpc+4*signed((w>>5)&0x7ffff,19)
+        elif w&0xfffffc1f==0xd65f0000: pc=read(rn) # RET
+        elif w&0xffc00000 in (0x91000000,0xd1000000): # ADD/SUB immediate incl SP
+            write(rd,arithmetic(read(rn,True),(w>>10)&0xfff,bool(w&0x40000000),False),True)
+        elif w&0xffc00000==0xf1000000: # SUBS immediate / CMP
+            write(rd,arithmetic(read(rn,True),(w>>10)&0xfff,True,True))
+        elif w&0xffe0fc00 in (0xab000000,0xeb000000,0xcb000000): # ADDS/SUBS/SUB reg
+            write(rd,arithmetic(read(rn),read(rm),bool(w&0x40000000),bool(w&0x20000000)))
+        elif w&0xffff0fe0==0x9a9f07e0: write(rd,int(not cond((w>>12)&15))) # CSET alias
+        elif w&0xffe0fc00==0x9b407c00: write(rd,(signed(read(rn))*signed(read(rm)))>>64) # SMULH
+        elif w&0xffe08000 in (0x9b000000,0x9b008000): # MADD/MSUB
+            product=read(rn)*read(rm);write(rd,read(ra)-product if w&0x8000 else read(ra)+product)
+        elif w&0xfffffc00==0x937ffc00: write(rd,signed(read(rn))>>63) # ASR #63
+        elif w&0xffe0fc00 in (0x9ac00800,0x9ac00c00): # UDIV / SDIV
+            l,r=read(rn),read(rm)
+            if w&0x400: l,r=signed(l),signed(r);q=(abs(l)//abs(r))*(-1 if (l<0) != (r<0) else 1) if r else 0
+            else: q=l//r if r else 0
+            write(rd,q)
+        elif w==0xd503205f: break # WFE in terminal loop
+        else: raise AssertionError(f'unimplemented instruction {w:08x} at {oldpc:016x}')
+    else: raise AssertionError('instruction budget exhausted')
+    assert wait_reads>=2*len(output), (wait_reads,len(output))
+    return bytes(output)
+
+if __name__=='__main__':
+    result=trace(sys.argv[1]);expected=(sys.argv[2].replace('\\n','\r\n')+'\r\n').encode()
+    assert result==expected,(result,expected)
+    print('Instruction trace UART:',repr(result),'; FIFO-full branch exercised. No QEMU execution claimed.')

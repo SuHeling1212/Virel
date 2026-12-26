@@ -33,3 +33,12 @@ qemu-system-aarch64 -M virt -cpu cortex-a57 -m 128M -nographic -kernel build/ker
 ```
 
 A deliberately small, dependency-free direct AArch64 encoder emits an ELF64 executable at 0x40080000 and uses QEMU virt PL011 at 0x09000000. LLVM integration remains a roadmap item; the bootstrap does not silently require it. The native subset supports exact compile-time integer/string/boolean values, `const`, compile-time `if`, `io.print`, `io.println`, and `hardware.halt`. All other executed statements and unsupported operations are rejected; the broader grammar is currently parse-only. This is not yet a general kernel compiler. The Python test is an independent instruction-subset tracer—not QEMU or hardware execution.
+
+## P2b: checked native runtime subset
+
+```sh
+./virelc --target arm64-virt-runtime examples/runtime-kernel.vir -o build/runtime.elf
+./tests/runtime.sh
+```
+
+This target adds runtime integer/boolean locals, assignment, if/else, while, C-style for, break/continue, function calls (up to eight integer arguments), return values, recursion, short-circuit boolean expressions, UART decimal formatting, and guarded stack frames. A separate legacy `arm64-virt` target remains for compile-time-only bootstraps. The runtime is **not yet full Virel**: current integers at runtime are checked signed 64-bit, exact out-of-range constants are rejected and overflow/non-integer division trap instead of silently producing incorrect results. P3 must replace this restriction with arbitrary precision; negative modulo, dynamic strings, arrays, maps, class objects, imports, and hardware capabilities are pending. The test runner verifies emitted instructions with a small independent tracer and negative cases; it does not substitute for actual QEMU/physical hardware.

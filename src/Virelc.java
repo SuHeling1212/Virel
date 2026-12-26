@@ -195,6 +195,103 @@ public final class Virelc {
             System.out.println("P2: ELF structural and explicit rejection tests passed (not an emulator execution)");
         }
     }
+    /** Checked integer/boolean runtime bootstrap; P3 will replace the bounded integer representation. */
+    static final class RuntimeArm64 {
+        static final long STACK_TOP=0x41000000L, STACK_BOTTOM=0x40f00000L;
+        static final int FRAME=1024, EQ=0, NE=1, LO=3, MI=4, VS=6, GE=10, LT=11, GT=12, LE=13;
+        enum Ty { INT, BOOL }
+        record Fix(int index,String label,int bits){}
+        record Function(Node node,String label,List<Node> params){}
+        record Loop(String exit,String next){}
+        final Arm64 a=new Arm64(); final Map<String,Integer> labels=new LinkedHashMap<>(); final List<Fix> fixes=new ArrayList<>();
+        final Map<String,Function> functions=new LinkedHashMap<>(); final Map<String,Object> consts=a.constants;
+        final ArrayDeque<Loop> loops=new ArrayDeque<>();
+        Map<String,Integer> slots;Map<String,Ty> types; Set<String> assigned; String returnLabel; int serial;
+        String fresh(String p){return p+"_"+serial++;}
+        void emit(int v){a.emit(v);} void imm(int d,long v){a.imm(d,v);}
+        void label(String l){if(labels.putIfAbsent(l,a.code.size())!=null)throw new IllegalStateException("duplicate label "+l);}
+        void branch(String l){fix(l,26,0x14000000);} void call(String l){fix(l,26,0x94000000);} void bc(int c,String l){fix(l,19,0x54000000|c);}
+        void fix(String l,int bits,int base){fixes.add(new Fix(a.code.size(),l,bits));emit(base);}
+        void resolve(){for(Fix f:fixes){Integer dst=labels.get(f.label);if(dst==null)throw new IllegalStateException("unresolved label "+f.label);int delta=dst-f.index, limit=1<<(f.bits-1);if(delta < -limit||delta>=limit)throw new IllegalStateException("branch out of range");a.code.set(f.index,a.code.get(f.index)|((delta&((1<<f.bits)-1))<<(f.bits==19?5:0)));}}
+        void addi(int d,int n,int x){emit(0x91000000|(x<<10)|(n<<5)|d);} void subi(int d,int n,int x){emit(0xd1000000|(x<<10)|(n<<5)|d);}
+        void mov(int d,int n){addi(d,n,0);} // ADD immediate aliases MOV; supports SP
+        void st(int r,int base,int offset){emit(0xf9000000|((offset/8)<<10)|(base<<5)|r);}
+        void ld(int r,int base,int offset){emit(0xf9400000|((offset/8)<<10)|(base<<5)|r);}
+        void cmp(int l,int r){emit(0xeb00001f|(r<<16)|(l<<5));}
+        void zeroCmp(int r){emit(0xf100001f|(r<<5));} void cset(int d,int condition){emit(0x9a9f07e0|((condition^1)<<12)|d);}
+        void checkStack(){imm(16,STACK_BOTTOM);mov(17,31);cmp(17,16);bc(LO,"trap");}
+        void push(int r){subi(31,31,16);checkStack();st(r,31,0);} void pop(int r){ld(r,31,0);addi(31,31,16);}
+        void prologue(){subi(31,31,16);checkStack();st(29,31,0);st(30,31,8);subi(31,31,FRAME);checkStack();mov(29,31);}
+        void epilogue(){mov(31,29);addi(31,31,FRAME);ld(29,31,0);ld(30,31,8);addi(31,31,16);emit(0xd65f03c0);}
+        Diagnostic error(Node n,String msg){return new Diagnostic(n.at,msg);}
+        void require(Ty got,Ty expected,Node n){if(got!=expected)throw error(n,"expected "+expected+", found "+got);}
+        int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=slots.size()*8;slots.put(name,next);return next;}
+        void reset(String ret){slots=new LinkedHashMap<>();types=new LinkedHashMap<>();assigned=new LinkedHashSet<>();returnLabel=ret;loops.clear();}
+        void bind(String name,Ty t,Node n){if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&prev!=t)throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));assigned.add(name);}
+        Ty load(String name,Node n){if(!assigned.contains(name))throw error(n,"variable not definitely assigned: "+name);ld(0,29,slot(name,n));return types.get(name);}
+        long asI64(Object v,Node n){if(!(v instanceof BigInteger x))throw error(n,"expected integer");try{return x.longValueExact();}catch(ArithmeticException ex){throw error(n,"runtime arbitrary precision is not implemented in P2b; exact checked i64 value required");}}
+        Ty value(Object v,Node n){if(v instanceof BigInteger){imm(0,asI64(v,n));return Ty.INT;}if(v instanceof Boolean q){imm(0,q?1:0);return Ty.BOOL;}throw error(n,"runtime strings/objects not implemented; only literal/const strings can be printed");}
+        Ty expr(Node n){return switch(n.tag){
+            case "number" -> value(a.evaluate(n),n);
+            case "boolean" -> value(Boolean.valueOf(n.value),n);
+            case "name" -> consts.containsKey(n.value)?value(consts.get(n.value),n):load(n.value,n);
+            case "call" -> invoke(n);
+            case "postfix","unary" -> unary(n);
+            case "binary" -> binary(n);
+            default -> throw error(n,"runtime expression not implemented: "+n.tag);
+        };}
+        Ty unary(Node n){Node x=n.children.get(0);String op=n.value;
+            if(op.equals("++")||op.equals("--")){if(!x.tag.equals("name"))throw error(n,"P2b increment needs a local variable");require(load(x.value,x),Ty.INT,x);if(n.tag.equals("postfix"))push(0);imm(1,1);emit((op.equals("++")?0xab000000:0xeb000000)|(1<<16));bc(VS,"trap");bind(x.value,Ty.INT,x);if(n.tag.equals("postfix"))pop(0);return Ty.INT;}
+            if(op.equals("-")&&x.tag.equals("number"))return value(a.integer(a.evaluate(x),x).negate(),n);
+            Ty t=expr(x);switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);emit(0xeb0003e0);bc(VS,"trap");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
+        }
+        Ty binary(Node n){String op=n.value;Ty l=expr(n.children.get(0));
+            if(op.equals("and")||op.equals("or")){require(l,Ty.BOOL,n);String done=fresh("short");zeroCmp(0);bc(op.equals("and")?EQ:NE,done);require(expr(n.children.get(1)),Ty.BOOL,n);label(done);return Ty.BOOL;}
+            push(0);Ty r=expr(n.children.get(1));pop(1);return bop(op,l,r,n);
+        }
+        Ty bop(String op,Ty l,Ty r,Node n){
+            if(op.equals("==")||op.equals("!=")){require(r,l,n);cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
+            require(l,Ty.INT,n);require(r,Ty.INT,n);
+            switch(op){
+                case "+"->{emit(0xab000020);bc(VS,"trap");}
+                case "-"->{emit(0xeb000020);bc(VS,"trap");}
+                case "*"->{emit(0x9b007c22);emit(0x9b407c23);emit(0x937ffc44);cmp(3,4);bc(NE,"trap");mov(0,2);}
+                case "/","%"->{zeroCmp(0);bc(EQ,"trap");if(op.equals("%")){zeroCmp(0);bc(MI,"trap");zeroCmp(1);bc(MI,"trap");}else{String safe=fresh("div");imm(2,Long.MIN_VALUE);cmp(1,2);bc(NE,safe);imm(2,-1);cmp(0,2);bc(EQ,"trap");label(safe);}emit(0x9ac00c22);emit(0x9b008443);if(op.equals("/")){zeroCmp(3);bc(NE,"trap");mov(0,2);}else mov(0,3);}
+                case "<",">","<=",">="->{cmp(1,0);cset(0,switch(op){case "<"->LT;case ">"->GT;case "<="->LE;default->GE;});return Ty.BOOL;}
+                default->throw error(n,"unsupported runtime operator: "+op);
+            }return Ty.INT;
+        }
+        Ty invoke(Node n){String name=a.path(n.children.get(0));int count=n.children.size()-1;Function f=functions.get(name+"/"+count);if(f==null)throw error(n,"unresolved runtime function: "+name+"/"+count);for(int i=1;i<n.children.size();i++){require(expr(n.children.get(i)),Ty.INT,n);push(0);}for(int i=count-1;i>=0;i--)pop(i);call(f.label);return Ty.INT;}
+        Optional<Object> staticValue(Node n){try{return Optional.of(a.evaluate(n));}catch(Diagnostic ignored){return Optional.empty();}}
+        void text(String s){for(byte b:s.getBytes(StandardCharsets.UTF_8)){imm(0,b&255);call("putc");}}
+        void print(Node n){Optional<Object> v=staticValue(n);if(v.isPresent()){text(v.get().toString());return;}Ty t=expr(n);if(t==Ty.INT)call("printnum");else{String no=fresh("false"),done=fresh("boolend");zeroCmp(0);bc(EQ,no);text("true");branch(done);label(no);text("false");label(done);}}
+        void callStatement(Node n){String name=a.path(n.children.get(0));if(name.equals("io.print")||name.equals("io.println")){if(n.children.size()!=2)throw error(n,"expected one argument");print(n.children.get(1));if(name.equals("io.println"))text("\r\n");return;}if(name.equals("hardware.halt")){if(n.children.size()!=1)throw error(n,"halt takes no arguments");branch("halt");return;}expr(n);}
+        void statement(Node n){switch(n.tag){
+            case "program","block"->{for(Node x:n.children)statement(x);}
+            case "assign"->{Node l=n.children.get(0),r=n.children.get(1);if(!l.tag.equals("name"))throw error(l,"P2b assignment only supports local variable names");Ty t;if(n.value.equals("="))t=expr(r);else{Ty old=load(l.value,l);push(0);Ty next=expr(r);pop(1);t=bop(n.value.substring(0,1),old,next,n);}bind(l.value,t,l);}
+            case "expression"->{Node x=n.children.get(0);if(x.tag.equals("call"))callStatement(x);else expr(x);}
+            case "if"->{require(expr(n.children.get(0)),Ty.BOOL,n);String no=fresh("else"),end=fresh("ifend");zeroCmp(0);bc(EQ,no);Set<String> before=new LinkedHashSet<>(assigned);statement(n.children.get(1));Set<String> yes=new LinkedHashSet<>(assigned);branch(end);label(no);assigned=new LinkedHashSet<>(before);if(n.children.size()>2)statement(n.children.get(2));assigned.retainAll(yes);label(end);}
+            case "while"->{String start=fresh("while"),exit=fresh("exit");Set<String> before=new LinkedHashSet<>(assigned);label(start);require(expr(n.children.get(0)),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);loops.push(new Loop(exit,start));statement(n.children.get(1));loops.pop();branch(start);label(exit);assigned=before;}
+            case "for"->{statement(n.children.get(0));Set<String> before=new LinkedHashSet<>(assigned);String start=fresh("for"),step=fresh("step"),exit=fresh("exit");label(start);require(expr(n.children.get(1)),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);loops.push(new Loop(exit,step));statement(n.children.get(3));loops.pop();label(step);assigned=new LinkedHashSet<>(before);statement(n.children.get(2));branch(start);label(exit);assigned=before;}
+            case "break","continue"->{if(loops.isEmpty())throw error(n,"loop control outside loop");branch(n.tag.equals("break")?loops.peek().exit:loops.peek().next);}
+            case "return"->{if(returnLabel==null)throw error(n,"return outside function");if(n.children.size()!=1)throw error(n,"P2b function must return an integer");require(expr(n.children.get(0)),Ty.INT,n);branch(returnLabel);}
+            case "empty"->{}
+            default->throw error(n,"P2b native statement not implemented: "+n.tag);
+        }}
+        boolean returns(Node n){if(n.tag.equals("return"))return true;if(n.tag.equals("block")){for(Node c:n.children)if(returns(c))return true;}return n.tag.equals("if")&&n.children.size()==3&&returns(n.children.get(1))&&returns(n.children.get(2));}
+        void function(Function f){Node body=f.node.children.get(f.node.children.size()-1);if(!returns(body))throw error(f.node,"function lacks explicit integer return on all paths");String ret=fresh("ret");reset(ret);label(f.label);prologue();for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);if(types.containsKey(p.value)||consts.containsKey(p.value))throw error(p,"duplicate parameter or constant collision");types.put(p.value,Ty.INT);assigned.add(p.value);st(i,29,slot(p.value,p));}statement(body);branch("trap");label(ret);epilogue();}
+        void runtime(){
+            label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
+            // Signed decimal formatting, unsigned absolute magnitude; handles Long.MIN_VALUE.
+            label("printnum");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
+            label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
+        }
+        byte[] image(Node program){
+            for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(n.tag.equals("const")){if(consts.containsKey(n.value))throw error(n,"duplicate constant");consts.put(n.value,a.evaluate(n.children.get(0)));}else if(n.tag.equals("func")){List<Node> ps=n.children.subList(0,n.children.size()-1);if(ps.size()>8)throw error(n,"P2b supports up to eight integer arguments");String key=n.value+"/"+ps.size();if(functions.putIfAbsent(key,new Function(n,fresh("fn"),List.copyOf(ps)))!=null)throw error(n,"duplicate function "+key);}}
+            imm(16,STACK_TOP);mov(31,16);imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);
+            reset(null);prologue();for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(!Set.of("func","const").contains(n.tag))statement(n);}branch("halt");for(Function f:functions.values())function(f);runtime();resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
+        }
+    }
     static Node parse(String s){return new Parser(new Lexer(s).run()).program();}
     static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError("expected "+b+", got "+a);}
     static void selfTest(){
@@ -210,8 +307,8 @@ public final class Virelc {
         System.out.println("P1: 15 parser/lexer cases passed");
         Arm64.tests();
     }
-    static void usage(){System.err.println("Usage: virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt <file.vir> -o <kernel.elf>; virelc --self-test");}
+    static void usage(){System.err.println("Usage: virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf>; virelc --self-test");}
     public static void main(String[] args)throws Exception{
-        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if(args.length==5&&args[0].equals("--target")&&args[1].equals("arm64-virt")&&args[3].equals("-o")){String input=Files.readString(Path.of(args[2]),StandardCharsets.UTF_8);byte[] output=Arm64.elf(new Arm64().image(parse(input)));Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
+        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if(args.length==5&&args[0].equals("--target")&&(args[1].equals("arm64-virt")||args[1].equals("arm64-virt-runtime"))&&args[3].equals("-o")){String input=Files.readString(Path.of(args[2]),StandardCharsets.UTF_8);Node ast=parse(input);byte[] output=Arm64.elf(args[1].equals("arm64-virt-runtime")?new RuntimeArm64().image(ast):new Arm64().image(ast));Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((args.length>2&&args[0].equals("--target")?args[2]+":":args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
     }
 }

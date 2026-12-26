@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT HUP INT TERM
+./virelc --self-test
+./virelc --target arm64-virt examples/hello-kernel.vir -o "$TMP/hello.elf"
+python3 tests/check_elf.py "$TMP/hello.elf" 'Hello from Virel!'
+./virelc --target arm64-virt-runtime examples/runtime-kernel.vir -o "$TMP/runtime.elf"
+python3 tests/check_elf.py "$TMP/runtime.elf" '40\n720\n42\n-9223372036854775808\ntrue\n4\n2'
+./virelc --target arm64-virt-runtime examples/runtime-kernel.vir -o "$TMP/again.elf"
+cmp "$TMP/runtime.elf" "$TMP/again.elf"
+cat > "$TMP/edge.vir" <<'VIR'
+func eight(a,b,c,d,e,f,g,h) { return a+b+c+d+e+f+g+h }
+func echo(v) { return v }
+x = 1
+io.println(x++)
+io.println(++x)
+if x == 3 { io.println(1) } else { io.println(0) }
+while (x > 0) { x--; if x == 1 { break } }
+io.println(x)
+io.println(eight(1,2,3,4,5,6,7,echo(8)))
+y = -7
+io.println(y*3)
+io.println(y<0 and x==1)
+io.println(y>0 and (y/0==0))
+io.println(y<0 or (y/0==0))
+VIR
+./virelc --target arm64-virt-runtime "$TMP/edge.vir" -o "$TMP/edge.elf"
+python3 tests/check_elf.py "$TMP/edge.elf" '1\n3\n1\n1\n36\n-21\ntrue\nfalse\ntrue'
+checktrap() {
+  printf '%s\n' "$1" > "$TMP/trap.vir"
+  ./virelc --target arm64-virt-runtime "$TMP/trap.vir" -o "$TMP/trap.elf"
+  python3 tests/check_elf.py "$TMP/trap.elf" 'Virel trap: integer, division or stack safety violation'
+}
+checktrap 'x=9223372036854775807; io.println(x+1)'
+checktrap 'x=-9223372036854775808; io.println(x-1)'
+checktrap 'x=9223372036854775807; io.println(x*2)'
+checktrap 'x=-9223372036854775808; io.println(x/-1)'
+checktrap 'x=1; io.println(x/0)'
+checktrap 'x=5; io.println(x/2)'
+checktrap 'func recurse(n) { return recurse(n+1) }; io.println(recurse(0))'
+reject() {
+  printf '%s\n' "$1" > "$TMP/bad.vir"
+  rm -f "$TMP/bad.elf"
+  if ./virelc --target arm64-virt-runtime "$TMP/bad.vir" -o "$TMP/bad.elf"; then
+    echo 'Invalid source accepted' >&2; exit 1
+  fi
+  test ! -e "$TMP/bad.elf"
+}
+reject 'io.println(x)'
+reject 'if true { x=1 }; io.println(x)'
+reject 'x=true; x=1'
+reject 'func f(x) { if x>0 { return 1 } }; io.println(f(1))'
+reject 'func f(a,a) { return a }; io.println(f(1,2))'
+reject 'break'
+reject 'x=99999999999999999999999999'
+reject 'x=[1,2,3]'
+echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
