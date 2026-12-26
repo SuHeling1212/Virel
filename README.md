@@ -157,3 +157,14 @@ Maps and arrays can be mixed in nested lvalue paths within the collection nestin
 The runtime's source-level integer type now uses a tagged signed 63-bit immediate for the common case, and a hidden GC-managed signed magnitude with base-2^32 limbs for larger signed i64 values. Number storage, calls, fields and collection values use this representation transparently. Indexing, lengths, code-point conversion, numeric comparisons, decimal conversion and printing cross the representation boundary through checked compiler-generated helpers. Numeric collection equality compares values, not backing allocation addresses. No pointer or width annotation is exposed.
 
 **Arithmetic still enforces signed i64 overflow and exact integer division at this milestone.** Multi-limb arithmetic beyond i64, rational numbers, fractional literals, and automatic representation optimization remain pending; the changed storage representation alone does not implement arbitrary precision. This is an incremental, tested foundation, not completion of P3.
+
+## P3i2: native multi-limb integer arithmetic
+
+```sh
+./virelc --target arm64-virt-runtime examples/numbers/wide.vir -o build/wide.elf
+./tests/wide.sh
+```
+
+Integer literals, addition, subtraction, multiplication, negation, ordering, equality and decimal string conversion now work across an arbitrary number of base-2^32 limbs, within configured heap and executable-size limits. Compact numbers keep a native fast path; results normalize back into a compact immediate when representable. Multiplication uses schoolbook limb products and carry; decimal conversion divides a temporary magnitude by ten, preserving source values. Arrays, maps and objects compare numeric values and retain big-number references through automatic reclamation. Bounds and Unicode conversions reject large values before addressing memory.
+
+The independent Python integer oracle checks 23 seeded boundary and random operand pairs; QEMU additionally executes the generated native arithmetic test image. This milestone still limits division and remainder to signed i64 inputs and integer-exact division; rational and fractional values, arbitrary-precision division/remainder, powers and runtime bitwise operators are not yet implemented.

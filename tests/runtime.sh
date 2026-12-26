@@ -35,9 +35,6 @@ checktrap() {
   ./virelc --target arm64-virt-runtime "$TMP/trap.vir" -o "$TMP/trap.elf"
   python3 tests/check_elf.py "$TMP/trap.elf" 'Virel trap: integer, division or stack safety violation'
 }
-checktrap 'x=9223372036854775807; io.println(x+1)'
-checktrap 'x=-9223372036854775808; io.println(x-1)'
-checktrap 'x=9223372036854775807; io.println(x*2)'
 checktrap 'x=-9223372036854775808; io.println(x/-1)'
 checktrap 'x=1; io.println(x/0)'
 checktrap 'x=5; io.println(x/2)'
@@ -56,7 +53,6 @@ reject 'x=true; x=1'
 reject 'func f(x) { if x>0 { return 1 } }; io.println(f(1))'
 reject 'func f(a,a) { return a }; io.println(f(1,2))'
 reject 'break'
-reject 'x=99999999999999999999999999'
 reject 'x=[1,true,3]'
 echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 
@@ -79,3 +75,5 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/maps.sh
 
 ./tests/number_rep.sh
+
+./tests/wide.sh

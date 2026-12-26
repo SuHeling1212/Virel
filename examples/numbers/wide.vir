@@ -1,0 +1,19 @@
+func show(x) { io.println(x) }
+a=9223372036854775807
+b=a+1
+show(b)
+show(b+b)
+show(b*b)
+c=18446744073709551616
+show(c)
+show(c-b)
+show(b-c)
+show(-c)
+show(c-c)
+show(c*0)
+show(c*(-2))
+show(c==b+b)
+show(c>b)
+show(-c < -b)
+show([c,b]==[b+b,9223372036854775808])
+io.println(string(c*c))
