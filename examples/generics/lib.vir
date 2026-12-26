@@ -1,0 +1,14 @@
+namespace util {
+    func echo(x) { return x }
+    func modify(a) {
+        a[0] += 7
+        return a
+    }
+    func output(x) { io.println(x) }
+    func repeat(a, n) {
+        if n == 0 { return a }
+        return repeat(a, n-1)
+    }
+    // Valid generic definitions need no fabricated integer specialization.
+    func first(a) { return a[0] }
+}

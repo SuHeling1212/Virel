@@ -1,0 +1,27 @@
+import "lib.vir"
+func odd(n) {
+    if n == 0 { return false }
+    return even(n-1)
+}
+func even(n) {
+    if n == 0 { return true }
+    return odd(n-1)
+}
+func early(flag) {
+    if flag { return }
+    io.println("not early")
+}
+func wrap(x) { return util.echo(util.echo(x)) }
+func chain(n) { return util.echo(wrap(n)) }
+a = [1,2]
+b = util.modify(util.echo(a))
+util.output(a)
+util.output(b)
+util.output(util.echo(9))
+util.output(wrap(true))
+util.output(odd(5))
+util.output(even(5))
+early(true)
+early(false)
+util.output(util.repeat(a,3))
+util.output(chain(17))

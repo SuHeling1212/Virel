@@ -201,9 +201,22 @@ public final class Virelc {
     static final class RuntimeArm64 {
         static final long STACK_TOP=0x41000000L, STACK_BOTTOM=0x40f00000L, HEAP_START=0x42000000L, HEAP_END=0x43000000L;
         static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, GE=10, LT=11, GT=12, LE=13;
-        enum Ty { INT, BOOL, ARRAY }
+        enum Ty { INT, BOOL, ARRAY, VOID, UNKNOWN }
         record Fix(int index,String label,int bits){}
-        record Function(Node node,String label,List<Node> params){}
+        record Function(Node node,List<Node> params){}
+        record Signature(String name,List<Ty> args){Signature{args=List.copyOf(args);}}
+        // A specialization is a concrete argument shape. Its return type is solved by
+        // a dependency worklist, not by executing the user program.
+        static final class Unit {
+            final Function function;final List<Ty> args;final String label;final Node body;
+            final Set<Unit> users=new LinkedHashSet<>();
+            Ty result=Ty.UNKNOWN;
+            Unit(Function f,List<Ty> a,String l,Node b){function=f;args=List.copyOf(a);label=l;body=b;}
+        }
+        final Map<Signature,Unit> units=new LinkedHashMap<>();
+        final ArrayDeque<Unit> pending=new ArrayDeque<>();final Set<Unit> queued=new HashSet<>();
+        int inferenceBudget=500_000;
+        Ty expectedReturn;
         record Loop(String exit,String next){}
         final Arm64 a=new Arm64(); final Map<String,Integer> labels=new LinkedHashMap<>(); final List<Fix> fixes=new ArrayList<>();
         final Map<String,Function> functions=new LinkedHashMap<>(); final Map<String,Object> consts=a.constants;
@@ -228,9 +241,10 @@ public final class Virelc {
         void epilogue(){mov(31,29);addi(31,31,FRAME);ld(29,31,0);ld(30,31,8);addi(31,31,16);emit(0xd65f03c0);}
         Diagnostic error(Node n,String msg){return new Diagnostic(n.at,msg);}
         void require(Ty got,Ty expected,Node n){if(got!=expected)throw error(n,"expected "+expected+", found "+got);}
+        void requireValue(Ty t,Node n){if(t==Ty.VOID||t==Ty.UNKNOWN)throw error(n,"expression does not produce a resolved value");}
         int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=slots.size()*8;slots.put(name,next);return next;}
-        void reset(String ret){slots=new LinkedHashMap<>();types=new LinkedHashMap<>();assigned=new LinkedHashSet<>();returnLabel=ret;loops.clear();}
-        void bind(String name,Ty t,Node n){if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&prev!=t)throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));assigned.add(name);}
+        void reset(String ret){expectedReturn=null;slots=new LinkedHashMap<>();types=new LinkedHashMap<>();assigned=new LinkedHashSet<>();returnLabel=ret;loops.clear();}
+        void bind(String name,Ty t,Node n){requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&prev!=t)throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));assigned.add(name);}
         Ty load(String name,Node n){if(!assigned.contains(name))throw error(n,"variable not definitely assigned: "+name);ld(0,29,slot(name,n));return types.get(name);}
         long asI64(Object v,Node n){if(!(v instanceof BigInteger x))throw error(n,"expected integer");try{return x.longValueExact();}catch(ArithmeticException ex){throw error(n,"runtime arbitrary precision is not implemented in P2b; exact checked i64 value required");}}
         Ty value(Object v,Node n){if(v instanceof BigInteger){imm(0,asI64(v,n));return Ty.INT;}if(v instanceof Boolean q){imm(0,q?1:0);return Ty.BOOL;}throw error(n,"runtime strings/objects not implemented; only literal/const strings can be printed");}
@@ -292,7 +306,7 @@ public final class Virelc {
             push(0);Ty r=expr(n.children.get(1));pop(1);return bop(op,l,r,n);
         }
         Ty bop(String op,Ty l,Ty r,Node n){
-            if(op.equals("==")||op.equals("!=")){require(r,l,n);if(l==Ty.ARRAY){call("array_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
+            if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);require(r,l,n);if(l==Ty.ARRAY){call("array_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
             require(l,Ty.INT,n);require(r,Ty.INT,n);
             switch(op){
                 case "+"->{emit(0xab000020);bc(VS,"trap");}
@@ -303,10 +317,105 @@ public final class Virelc {
                 default->throw error(n,"unsupported runtime operator: "+op);
             }return Ty.INT;
         }
-        Ty invoke(Node n){String name=a.path(n.children.get(0));int count=n.children.size()-1;if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");require(expr(n.children.get(1)),Ty.INT,n);push(0);require(expr(n.children.get(2)),Ty.INT,n);mov(1,0);pop(0);call("array_fill");return Ty.ARRAY;}Function f=functions.get(name+"/"+count);if(f==null)throw error(n,"unresolved runtime function: "+name+"/"+count);for(int i=1;i<n.children.size();i++){require(expr(n.children.get(i)),Ty.INT,n);push(0);}for(int i=count-1;i>=0;i--)pop(i);call(f.label);return Ty.INT;}
+        Ty invoke(Node n){
+            String name=a.path(n.children.get(0));int count=n.children.size()-1;
+            if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");require(expr(n.children.get(1)),Ty.INT,n);push(0);require(expr(n.children.get(2)),Ty.INT,n);mov(1,0);pop(0);call("array_fill");return Ty.ARRAY;}
+            if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
+            List<Ty> args=new ArrayList<>();
+            for(int i=1;i<n.children.size();i++){Ty t=expr(n.children.get(i));requireValue(t,n.children.get(i));args.add(t);push(0);}
+            Unit u=units.get(new Signature(name+"/"+count,args));
+            if(u==null||u.result==Ty.UNKNOWN)throw error(n,"unresolved specialization: "+name+args);
+            for(int i=count-1;i>=0;i--)pop(i);call(u.label);return u.result;
+        }
+        void schedule(Unit u){if(queued.add(u))pending.addLast(u);}
+        Unit specialize(String key,List<Ty> args,Node site){
+            Signature sig=new Signature(key,args);Unit old=units.get(sig);if(old!=null)return old;
+            if(units.size()>=512)throw error(site,"specialization budget exceeded (512 concrete signatures)");
+            Function f=functions.get(key);if(f==null)throw error(site,"unresolved runtime function: "+key);
+            Unit u=new Unit(f,args,fresh("fn"),f.node.children.get(f.node.children.size()-1));
+            units.put(sig,u);schedule(u);return u;
+        }
+        Ty merge(Ty l,Ty r,Node n,String what){
+            if(l==null||l==Ty.UNKNOWN)return r;if(r==null||r==Ty.UNKNOWN)return l;
+            if(l!=r)throw error(n,"inconsistent "+what+": "+l+" vs "+r);return l;
+        }
+        final class Infer {
+            final Unit owner;final Map<String,Ty> vars=new LinkedHashMap<>();Ty result;
+            Infer(Unit u){owner=u;if(u.function!=null)for(int i=0;i<u.args.size();i++)vars.put(u.function.params.get(i).value,u.args.get(i));}
+            void tick(Node n){if(--inferenceBudget<0)throw error(n,"type inference budget exceeded");}
+            Ty constant(Object v,Node n){if(v instanceof BigInteger)return Ty.INT;if(v instanceof Boolean)return Ty.BOOL;throw error(n,"runtime strings/objects not implemented");}
+            void put(String k,Ty t,Node n){if(t==Ty.VOID)throw error(n,"cannot bind a void result");vars.put(k,merge(vars.get(k),t,n,"type for "+k));}
+            Ty expression(Node n){
+                tick(n);return switch(n.tag){
+                    case "number"->Ty.INT;
+                    case "boolean"->Ty.BOOL;
+                    case "name"->consts.containsKey(n.value)?constant(consts.get(n.value),n):vars.getOrDefault(n.value,Ty.UNKNOWN);
+                    case "array"->{for(Node c:n.children)expression(c);yield Ty.ARRAY;}
+                    case "index"->{for(Node c:n.children)expression(c);yield Ty.INT;}
+                    case "unary","postfix"->{expression(n.children.get(0));yield Set.of("!","not").contains(n.value)?Ty.BOOL:Ty.INT;}
+                    case "binary"->{for(Node c:n.children)expression(c);yield Set.of("==","!=","<",">","<=",">=","and","or").contains(n.value)?Ty.BOOL:Ty.INT;}
+                    case "call"->callType(n);
+                    default->throw error(n,"runtime expression not implemented: "+n.tag);
+                };
+            }
+            Ty callType(Node n){
+                String name=a.path(n.children.get(0));int count=n.children.size()-1;
+                List<Ty> args=new ArrayList<>();
+                for(int i=1;i<n.children.size();i++)args.add(expression(n.children.get(i)));
+                if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");return Ty.ARRAY;}
+                String key=name+"/"+count;
+                if(!functions.containsKey(key))throw error(n,"unresolved runtime function: "+key);
+                if(args.contains(Ty.VOID))throw error(n,"void result cannot be a function argument");
+                if(args.contains(Ty.UNKNOWN))return Ty.UNKNOWN;
+                Unit callee=specialize(key,args,n);callee.users.add(owner);return callee.result;
+            }
+            void stmt(Node n){
+                tick(n);
+                switch(n.tag){
+                    case "program","block"->{for(Node c:n.children)stmt(c);}
+                    case "assign"->{Node l=n.children.get(0);Ty t=expression(n.children.get(1));if(l.tag.equals("name"))put(l.value,n.value.equals("=")?t:Ty.INT,n);else if(l.tag.equals("index"))expression(l);else throw error(n,"assignment requires a local variable or array element");}
+                    case "expression"->{Node x=n.children.get(0);if(x.tag.equals("call")){
+                        String name=a.path(x.children.get(0));
+                        if(Set.of("io.print","io.println").contains(name)){if(x.children.size()!=2)throw error(x,"expected one argument");Node v=x.children.get(1);if(staticValue(v).isEmpty())expression(v);break;}
+                        if(name.equals("hardware.halt")){if(x.children.size()!=1)throw error(x,"halt takes no arguments");break;}
+                    }expression(x);}
+                    case "if"->{expression(n.children.get(0));stmt(n.children.get(1));if(n.children.size()>2)stmt(n.children.get(2));}
+                    case "while"->{expression(n.children.get(0));stmt(n.children.get(1));}
+                    case "for"->{stmt(n.children.get(0));expression(n.children.get(1));stmt(n.children.get(3));stmt(n.children.get(2));}
+                    case "foreach"->{expression(n.children.get(0));put(n.value,Ty.INT,n);stmt(n.children.get(1));}
+                    case "return"->{if(owner.function==null)throw error(n,"return outside function");Ty t=n.children.isEmpty()?Ty.VOID:expression(n.children.get(0));if(!n.children.isEmpty()&&t==Ty.VOID)throw error(n,"cannot return a void expression");result=merge(result,t,n,"return types");}
+                    case "break","continue","empty"->{}
+                    default->throw error(n,"native statement not implemented: "+n.tag);
+                }
+            }
+            Ty run(){stmt(owner.body);return result==null?Ty.VOID:result;}
+        }
+        void shapeCheck(Node n){
+            if(n.tag.equals("call")){
+                String name=a.path(n.children.get(0));int count=n.children.size()-1;
+                if(Set.of("io.print","io.println").contains(name)){if(count!=1)throw error(n,"expected one argument");}
+                else if(name.equals("hardware.halt")){if(count!=0)throw error(n,"halt takes no arguments");}
+                else if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");}
+                else if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
+                for(int i=1;i<n.children.size();i++)shapeCheck(n.children.get(i));return;
+            }
+            if(!Set.of("block","assign","expression","if","while","for","foreach","return","break","continue","empty","number","boolean","string","name","array","index","unary","postfix","binary").contains(n.tag))
+                throw error(n,"native node not implemented: "+n.tag);
+            for(Node c:n.children)shapeCheck(c);
+        }
+        void infer(Node program){
+            List<Node> init=program.children.stream().filter(n->!Set.of("func","const").contains(n.tag)).toList();
+            Unit root=new Unit(null,List.of(),"entry",new Node("program","",program.at,init));schedule(root);
+            while(!pending.isEmpty()){
+                Unit u=pending.removeFirst();queued.remove(u);Ty actual=new Infer(u).run();
+                Ty merged=merge(u.result,actual,u.body,"return types");
+                if(merged!=u.result){u.result=merged;for(Unit user:u.users)schedule(user);}
+            }
+            for(Unit u:units.values())if(u.result==Ty.UNKNOWN)throw error(u.function.node,"cannot infer return type for specialization "+u.args+"; provide a concrete return path");
+        }
         Optional<Object> staticValue(Node n){try{return Optional.of(a.evaluate(n));}catch(Diagnostic ignored){return Optional.empty();}}
         void text(String s){for(byte b:s.getBytes(StandardCharsets.UTF_8)){imm(0,b&255);call("putc");}}
-        void print(Node n){Optional<Object> v=staticValue(n);if(v.isPresent()){text(v.get().toString());return;}Ty t=expr(n);if(t==Ty.INT)call("printnum");else if(t==Ty.ARRAY)call("printarray");else{String no=fresh("false"),done=fresh("boolend");zeroCmp(0);bc(EQ,no);text("true");branch(done);label(no);text("false");label(done);}}
+        void print(Node n){Optional<Object> v=staticValue(n);if(v.isPresent()){text(v.get().toString());return;}Ty t=expr(n);requireValue(t,n);if(t==Ty.INT)call("printnum");else if(t==Ty.ARRAY)call("printarray");else{String no=fresh("false"),done=fresh("boolend");zeroCmp(0);bc(EQ,no);text("true");branch(done);label(no);text("false");label(done);}}
         void callStatement(Node n){String name=a.path(n.children.get(0));if(name.equals("io.print")||name.equals("io.println")){if(n.children.size()!=2)throw error(n,"expected one argument");print(n.children.get(1));if(name.equals("io.println"))text("\r\n");return;}if(name.equals("hardware.halt")){if(n.children.size()!=1)throw error(n,"halt takes no arguments");branch("halt");return;}expr(n);}
         void statement(Node n){switch(n.tag){
             case "program","block"->{for(Node x:n.children)statement(x);}
@@ -317,12 +426,18 @@ public final class Virelc {
             case "for"->{statement(n.children.get(0));Set<String> before=new LinkedHashSet<>(assigned);String start=fresh("for"),step=fresh("step"),exit=fresh("exit");label(start);require(expr(n.children.get(1)),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);loops.push(new Loop(exit,step));statement(n.children.get(3));loops.pop();label(step);assigned=new LinkedHashSet<>(before);statement(n.children.get(2));branch(start);label(exit);assigned=before;}
             case "foreach"->foreach(n);
             case "break","continue"->{if(loops.isEmpty())throw error(n,"loop control outside loop");branch(n.tag.equals("break")?loops.peek().exit:loops.peek().next);}
-            case "return"->{if(returnLabel==null)throw error(n,"return outside function");if(n.children.size()!=1)throw error(n,"P2b function must return an integer");require(expr(n.children.get(0)),Ty.INT,n);branch(returnLabel);}
+            case "return"->{if(returnLabel==null)throw error(n,"return outside function");if(n.children.isEmpty())require(Ty.VOID,expectedReturn,n);else{Ty t=expr(n.children.get(0));requireValue(t,n);require(t,expectedReturn,n);}branch(returnLabel);}
             case "empty"->{}
             default->throw error(n,"P2b native statement not implemented: "+n.tag);
         }}
         boolean returns(Node n){if(n.tag.equals("return"))return true;if(n.tag.equals("block")){for(Node c:n.children)if(returns(c))return true;}return n.tag.equals("if")&&n.children.size()==3&&returns(n.children.get(1))&&returns(n.children.get(2));}
-        void function(Function f){Node body=f.node.children.get(f.node.children.size()-1);if(!returns(body))throw error(f.node,"function lacks explicit integer return on all paths");String ret=fresh("ret");reset(ret);label(f.label);prologue();for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);if(types.containsKey(p.value)||consts.containsKey(p.value))throw error(p,"duplicate parameter or constant collision");types.put(p.value,Ty.INT);assigned.add(p.value);st(i,29,slot(p.value,p));}statement(body);branch("trap");label(ret);epilogue();}
+        void function(Unit u){
+            Function f=u.function;Node body=u.body;
+            if(u.result!=Ty.VOID&&!returns(body))throw error(f.node,"function lacks explicit value return on all paths");
+            String ret=fresh("ret");reset(ret);expectedReturn=u.result;label(u.label);prologue();
+            for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value,u.args.get(i));assigned.add(p.value);st(i,29,slot(p.value,p));}
+            statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);epilogue();
+        }
         void arrayRuntime(){
             // x28 is the private arena cursor, never exposed to the source language.
             // All allocations are length-checked BEFORE pointer arithmetic.
@@ -354,9 +469,11 @@ public final class Virelc {
             label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
         }
         byte[] image(Node program){
-            for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(n.tag.equals("const")){if(consts.containsKey(n.value))throw error(n,"duplicate constant");consts.put(n.value,a.evaluate(n.children.get(0)));}else if(n.tag.equals("func")){List<Node> ps=n.children.subList(0,n.children.size()-1);if(ps.size()>8)throw error(n,"P2b supports up to eight integer arguments");String key=n.value+"/"+ps.size();if(functions.putIfAbsent(key,new Function(n,fresh("fn"),List.copyOf(ps)))!=null)throw error(n,"duplicate function "+key);}}
+            for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(n.tag.equals("const")){if(consts.containsKey(n.value))throw error(n,"duplicate constant");consts.put(n.value,a.evaluate(n.children.get(0)));}else if(n.tag.equals("func")){List<Node> ps=n.children.subList(0,n.children.size()-1);if(ps.size()>8)throw error(n,"up to eight arguments supported");Set<String> names=new HashSet<>();for(Node p:ps)if(!names.add(p.value))throw error(p,"duplicate parameter");String key=n.value+"/"+ps.size();if(functions.putIfAbsent(key,new Function(n,List.copyOf(ps)))!=null)throw error(n,"duplicate function "+key);}}
+            for(Function f:functions.values())shapeCheck(f.node.children.get(f.node.children.size()-1));
+            infer(program);
             imm(16,STACK_TOP);mov(31,16);imm(28,HEAP_START);imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);
-            reset(null);prologue();for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(!Set.of("func","const").contains(n.tag))statement(n);}branch("halt");for(Function f:functions.values())function(f);runtime();resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
+            reset(null);prologue();for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(!Set.of("func","const").contains(n.tag))statement(n);}branch("halt");for(Unit u:units.values())function(u);runtime();resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
         }
     }
     /** Resolves local modules before machine code generation; no runtime loader or network. */

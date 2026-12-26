@@ -43,3 +43,4 @@ check arm64-virt-runtime "$TMP/bounds.vir" 'Virel trap: array bounds or heap cap
 # Exact full-arena allocation succeeds, then another allocation traps without wrapping.
 printf '%s\n' 'a=array.fill(2097151,7); io.println(a[2097150]); b=[]' > "$TMP/exhaustion.vir"
 check arm64-virt-runtime "$TMP/exhaustion.vir" '7\nVirel trap: array bounds or heap capacity violation'
+check arm64-virt-runtime examples/generics/kernel.vir '[1, 2]\n[8, 2]\n9\ntrue\ntrue\nfalse\nnot early\n[1, 2]\n17'

@@ -40,7 +40,7 @@ checktrap 'x=9223372036854775807; io.println(x*2)'
 checktrap 'x=-9223372036854775808; io.println(x/-1)'
 checktrap 'x=1; io.println(x/0)'
 checktrap 'x=5; io.println(x/2)'
-checktrap 'func recurse(n) { return recurse(n+1) }; io.println(recurse(0))'
+checktrap 'func recurse(n) { if n<0 { return 0 }; return recurse(n+1) }; io.println(recurse(0))'
 reject() {
   printf '%s\n' "$1" > "$TMP/bad.vir"
   rm -f "$TMP/bad.elf"
@@ -62,3 +62,5 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/modules.sh
 
 ./tests/arrays.sh
+
+./tests/generics.sh
