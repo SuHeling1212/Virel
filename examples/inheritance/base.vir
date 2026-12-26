@@ -1,0 +1,12 @@
+namespace model {
+    class Base {
+        value = 0
+        private hidden = 41
+        init(v) { this.value = v }
+        func get() { return this.value }
+        func via() { return this.get() }
+        private func hiddenGet() { return this.hidden }
+        func secret() { return this.hiddenGet() }
+        func self() { return this }
+    }
+}

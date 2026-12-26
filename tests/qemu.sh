@@ -52,3 +52,6 @@ check arm64-virt-runtime "$TMP/unicode.vir" 'Virel trap: invalid Unicode scalar'
 check arm64-virt-runtime examples/objects/kernel.vir "$(python3 tests/object_expected.py)"
 printf '%s\n' 'class C { x=1 }; a=new C(); b=a; a.destroy(); io.println(b.x)' > "$TMP/object-stale.vir"
 check arm64-virt-runtime "$TMP/object-stale.vir" 'Virel trap: destroyed object reference'
+check arm64-virt-runtime examples/inheritance/kernel.vir "$(python3 tests/inheritance_expected.py)"
+printf '%s\n' 'class A { func f() {} }; class B extends A {}; a=new A(); b=new B(); a=b; b.destroy(); a.f()' > "$TMP/stale-base.vir"
+check arm64-virt-runtime "$TMP/stale-base.vir" 'Virel trap: destroyed object reference'

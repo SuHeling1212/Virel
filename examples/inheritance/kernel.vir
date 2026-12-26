@@ -1,0 +1,36 @@
+import "base.vir"
+class Fancy extends model.Base {
+    bonus = 3
+    init(v) { super(v); this.bonus=4 }
+    func get() { return super.get()+this.bonus }
+    func parent() { return super.value }
+    func bump() { super.value++ }
+}
+class Empty {}
+class Box { item = new Empty() }
+class Linked extends Empty { box = new Box() }
+class Basic { x=1; init() { this.x=2 } }
+class Child extends Basic { y=3 }
+func invoke(x) { return x.via() }
+a=new model.Base(1)
+b=new Fancy(10)
+a=b
+io.println(a.get())
+io.println(invoke(a))
+io.println(a.secret())
+io.println(a.type())
+io.println(a)
+io.println(b.parent())
+b.bump()
+io.println(a.get())
+io.println(a==b)
+io.println(b==a)
+io.println(a.self()==b)
+b.destroy()
+io.println(a.exists())
+io.println(a.type())
+d=new Child()
+io.println(d.x)
+e=new Linked()
+e.box.item=e
+io.println(e)

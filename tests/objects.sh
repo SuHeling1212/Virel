@@ -47,7 +47,7 @@ reject 'class C { c=new C() }' 'cyclic object field default'
 reject 'class A { b=new B() }; class B { a=new A() }' 'cyclic object field default'
 reject 'class C {}; class D {}; a=new C(); a=new D()' 'inconsistent type'
 reject 'class C {}; a=new C(); io.println(a.destroy())' 'does not produce a resolved value'
-reject 'class A {}; class B extends A {}' 'inheritance not implemented'
+reject 'class A extends Missing {}' 'unknown base class'
 # Verify bounded representations of long fields and deep acyclic objects.
 python3 - "$TMP/bounded.vir" <<'PYTEST'
 from pathlib import Path

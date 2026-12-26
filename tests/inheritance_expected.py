@@ -1,0 +1,1 @@
+print('14\\n14\\n41\\nFancy\\nFancy { value: 10, bonus: 4, func get, func via, func secret, func self, func parent, func bump }\\n10\\n15\\ntrue\\ntrue\\ntrue\\nfalse\\nFancy\\n2\\nLinked { box: Box { item: <cycle> } }')
