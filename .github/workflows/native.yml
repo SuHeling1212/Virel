@@ -1,0 +1,36 @@
+name: Native ARM64 acceptance
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Retrieve exact project commit (no external actions)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git fetch --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Record environment and run language and instruction tests
+        run: |
+          set -euo pipefail
+          java -version
+          python3 --version
+          git rev-parse HEAD
+          ./tests/runtime.sh
+      - name: Install official Ubuntu QEMU test tool
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          dpkg-query -W qemu-system-arm
+          qemu-system-aarch64 --version
+      - name: Real ARM64 boot and UART validation
+        run: ./tests/qemu.sh

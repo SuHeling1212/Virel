@@ -20,3 +20,4 @@
 - P1：`virelc --tokens/--ast/--parse`，Java 21 源码启动器；15 组词法/语法用例及示例通过。此阶段仅解析语法，不声明类型检查、语义或原生代码生成已完成。
 - P2a（P2 部分）：直接 AArch64 指令编码及 ELF64 输出，无 LLVM 安装需求。实际支持 const、编译期整数计算/条件、串口 print/println、halt。生成 4464 字节 ARM64 ELF；readelf 验证入口、架构及 RX LOAD 段；独立 Python 指令追踪验证 UART 字节及 FIFO 满分支；重复构建逐字节相同。当前云端无 QEMU，因此未进行虚拟机或真实硬件启动。函数调用、运行期控制流、ABI/栈帧、一般内存操作及安全检查尚未实现，P2 未完成。
 - P2b（P2 部分）：新增 `--target arm64-virt-runtime`；原生变量、if/while/for、break/continue、最多八个整数参数的函数、递归、检查有符号 64 位运行期算术、短路布尔和串口十进制打印、栈下界保护。编译期拒绝不支持特性及未定义/不确定初始化/错误类型。`tests/runtime.sh` 通过：确定性重复编译、递归阶乘、循环、8 参数调用、最小负整数、短路、副作用、7 个运行期 trap 和 8 个编译期拒绝；独立指令追踪器，非真实 QEMU 启动。运行期任意精度和精确有理数仍是未完成的语言目标。
+- P2b 验收基础设施：`tests/qemu.sh` 与 GitHub Actions 工作流，明确区分本地指令追踪与真实 AArch64 QEMU 启动。CI 实际结果待验证。
