@@ -8,7 +8,11 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 check() {
     target=$1; source=$2; expected=$3
-    ./virelc --target "$target" "$source" -o "$TMP/kernel.elf"
+    if [ "$#" -eq 4 ]; then
+        ./virelc --target "$target" "$source" -o "$TMP/kernel.elf" --heap-bytes "$4"
+    else
+        ./virelc --target "$target" "$source" -o "$TMP/kernel.elf"
+    fi
     python3 - "$TMP/kernel.elf" "$expected" <<'PY'
 import subprocess,sys,time,selectors
 kernel,raw=sys.argv[1:]
@@ -41,7 +45,7 @@ check arm64-virt-runtime examples/array-kernel.vir '[1, 9, 3]\n[5, 2, 3]\n3\n9\n
 printf '%s\n' 'a=[1]; a[-1]=2; io.println("must not execute")' > "$TMP/bounds.vir"
 check arm64-virt-runtime "$TMP/bounds.vir" 'Virel trap: collection bounds or heap capacity violation'
 # Exact full-arena allocation succeeds, then another allocation traps without wrapping.
-printf '%s\n' 'a=array.fill(2097151,7); io.println(a[2097150]); b=[]' > "$TMP/exhaustion.vir"
+printf '%s\n' 'a=array.fill(2097149,7); io.println(a[2097148]); b=[]' > "$TMP/exhaustion.vir"
 check arm64-virt-runtime "$TMP/exhaustion.vir" '7\nVirel trap: collection bounds or heap capacity violation'
 check arm64-virt-runtime examples/generics/kernel.vir '[1, 2]\n[8, 2]\n9\ntrue\ntrue\nfalse\nnot early\n[1, 2]\n17'
 check arm64-virt-runtime examples/string-kernel.vir "$(python3 tests/string_expected.py)"
@@ -55,3 +59,7 @@ check arm64-virt-runtime "$TMP/object-stale.vir" 'Virel trap: destroyed object r
 check arm64-virt-runtime examples/inheritance/kernel.vir "$(python3 tests/inheritance_expected.py)"
 printf '%s\n' 'class A { func f() {} }; class B extends A {}; a=new A(); b=new B(); a=b; b.destroy(); a.f()' > "$TMP/stale-base.vir"
 check arm64-virt-runtime "$TMP/stale-base.vir" 'Virel trap: destroyed object reference'
+
+check arm64-virt-runtime examples/gc/kernel.vir '99\n123\n7\nfalse\nBox\nfalse' 4096
+printf '%s\n' 'class Box { x=7 }; a=new Box(); b=a; a.destroy(); i=0; while i<50 { scratch=array.fill(90,i); i++ }; io.println(b.x)' > "$TMP/gc-stale.vir"
+check arm64-virt-runtime "$TMP/gc-stale.vir" 'Virel trap: destroyed object reference' 4096

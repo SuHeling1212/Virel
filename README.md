@@ -118,3 +118,14 @@ A derivative can extend a qualified public base class, inherits the base field l
 A variable or field whose static class is a base may receive a descendant reference, without losing its declared type or changing object identity. Method dispatch branches on a private runtime class ID, including calls made from inherited methods; applicable concrete methods are specialized and overrides must return an assignable type. No unchecked downcasts or access to subclass-only fields/methods through a base-typed variable. Related-class references compare identity. `.type()` and object printing display the actual runtime class even when the variable has a base type. Printed live object graphs use a checked stack path to detect cycles and retain depth/field limits. Destruction invalidates every alias but does not reclaim storage yet.
 
 The initial dispatch implementation is closed-world: all declared descendants reachable through a static class are considered for each concrete method argument shape. Ordinary function returns of different nominal class types still need an explicit common base binding; generalized type joins and nullable references remain pending.
+
+## P3f: automatic heap reclamation
+
+```sh
+./virelc --target arm64-virt-runtime examples/gc/kernel.vir -o build/gc.elf --heap-bytes 4096
+./tests/gc.sh
+```
+
+Arrays, strings and reference objects now share an automatically reclaimed, bounded heap. Allocation attempts the bump fast path, then free-list reuse and finally a stop-the-world, non-moving mark-and-sweep collection. The collector conservatively scans stack slots, saved registers and reachable payload words; only a validated allocated block's exact payload start can be marked. It handles cyclic graphs, coalesces adjacent freed blocks and reuses reclaimed memory. Existing live references keep their identity. A destroyed object remains invalid while any old reference survives, and its allocation is reclaimable only when unreachable. No source-visible pointer or manual free is introduced.
+
+The default allocation region is 16 MiB including block metadata. For small-heap tests, `--heap-bytes N` accepts 1024 through 16777216 bytes in multiples of eight; collector metadata occupies separate reserved memory. The collector is conservative: numeric words coinciding with valid allocation starts and stale stack slots can retain unused blocks. Exhaustion/fragmentation still traps. This is single-threaded, bounded bare-metal runtime memory management; not a precise collector, MMU, process isolation or kernel virtual-memory allocator. Earlier sections describe their historical milestones.

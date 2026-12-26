@@ -199,6 +199,13 @@ public final class Virelc {
     /** Checked integer/boolean runtime bootstrap; P3 will replace the bounded integer representation. */
     static final class RuntimeArm64 {
         static final long STACK_TOP=0x41000000L, STACK_BOTTOM=0x40f00000L, HEAP_START=0x42000000L, HEAP_END=0x43000000L;
+        static final long BITMAP_START=0x43000000L, MARK_START=0x44000000L, MARK_END=0x44800000L;
+        final long heapEnd,bitmapEnd;
+        RuntimeArm64(){this(HEAP_END-HEAP_START);}
+        RuntimeArm64(long bytes){
+            if(bytes<1024||bytes>HEAP_END-HEAP_START||bytes%8!=0)throw new IllegalArgumentException("heap budget must be 1024..16777216 bytes, divisible by 8");
+            heapEnd=HEAP_START+bytes;bitmapEnd=BITMAP_START+((bytes+511)/512)*8;
+        }
         static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, GE=10, LT=11, GT=12, LE=13;
         static final class Ty {
             static final Ty INT=new Ty("INT",null),BOOL=new Ty("BOOL",null),ARRAY=new Ty("ARRAY",null),STRING=new Ty("STRING",null),VOID=new Ty("VOID",null),UNKNOWN=new Ty("UNKNOWN",null);
@@ -251,6 +258,9 @@ public final class Virelc {
         void udiv(int d,int n,int m){emit(0x9ac00800|(m<<16)|(n<<5)|d);}
         void sub(int d,int n,int m){emit(0xcb000000|(m<<16)|(n<<5)|d);}
         void add(int d,int n,int m){emit(0x8b000000|(m<<16)|(n<<5)|d);}
+        void andReg(int d,int n,int m){emit(0x8a000000|(m<<16)|(n<<5)|d);}
+        void orReg(int d,int n,int m){emit(0xaa000000|(m<<16)|(n<<5)|d);}
+        void lslv(int d,int n,int m){emit(0x9ac02000|(m<<16)|(n<<5)|d);}
         void cmp(int l,int r){emit(0xeb00001f|(r<<16)|(l<<5));}
         void zeroCmp(int r){emit(0xf100001f|(r<<5));} void cset(int d,int condition){emit(0x9a9f07e0|((condition^1)<<12)|d);}
         void checkStack(){imm(16,STACK_BOTTOM);mov(17,31);cmp(17,16);bc(LO,"trap");}
@@ -742,13 +752,78 @@ public final class Virelc {
             for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value,u.args.get(i));assigned.add(p.value);st(i,29,slot(p.value,p));}
             statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);epilogue();
         }
-        void arrayRuntime(){
-            // x28 is the private arena cursor, never exposed to the source language.
-            // All allocations are length-checked BEFORE pointer arithmetic.
+        // A block has [byte size, allocation state, payload...].
+        // Payload layout is unchanged. Metadata and the start bitmap cannot be addressed by source.
+        void bitmapAddress(){
+            imm(1,HEAP_START);sub(2,0,1);imm(1,8);udiv(2,2,1);
+            imm(1,64);udiv(3,2,1);msub(4,3,1,2);
+            imm(1,BITMAP_START);imm(5,8);madd(3,3,5,1);imm(5,1);lslv(4,5,4);
+        }
+        void heapRuntime(){
             label("alloc_array");
-            imm(3,(HEAP_END-HEAP_START)/8-1);cmp(0,3);bc(HI,"memory_trap");
-            imm(3,8);madd(4,0,3,28);addi(4,4,8);imm(5,HEAP_END);cmp(4,5);bc(HI,"memory_trap");
-            st(0,28,0);mov(0,28);mov(28,4);emit(0xd65f03c0);
+            // Fast bump path, preserving caller registers except documented scratch x3..x5.
+            imm(3,(heapEnd-HEAP_START)/8-3);cmp(0,3);bc(HI,"memory_trap");
+            imm(3,8);madd(4,0,3,28);addi(4,4,24);imm(5,heapEnd);cmp(4,5);bc(HI,"alloc_slow");
+            sub(3,4,28);st(3,28,0);imm(3,1);st(3,28,8);st(0,28,16);addi(0,28,16);mov(28,4);addi(3,0,8);
+            label("alloc_fast_zero");cmp(3,4);bc(HS,"alloc_fast_done");st(31,3,0);addi(3,3,8);branch("alloc_fast_zero");
+            label("alloc_fast_done");emit(0xd65f03c0);
+
+            // Slow path snapshots every caller register that can hold a live reference.
+            // x3/x4 are scratch at this interface and may be overwritten by the stack guard.
+            label("alloc_slow");subi(31,31,256);imm(3,STACK_BOTTOM);mov(4,31);cmp(4,3);bc(LO,"trap");
+            for(int r=0;r<31;r++)st(r,31,r*8);
+            mov(27,0);imm(3,8);madd(26,27,3,31);addi(26,26,24);
+            call("find_free");zeroCmp(0);bc(NE,"alloc_reuse");
+            call("collect_heap");call("find_free");zeroCmp(0);bc(NE,"alloc_reuse");
+            add(4,28,26);imm(5,heapEnd);cmp(4,5);bc(HI,"memory_trap");
+            mov(0,28);mov(28,4);st(26,0,0);branch("alloc_slow_init");
+            label("alloc_reuse");ld(3,0,0);sub(4,3,26);imm(5,24);cmp(4,5);bc(LO,"alloc_slow_init");
+            add(5,0,26);st(4,5,0);st(31,5,8);st(26,0,0);
+            label("alloc_slow_init");imm(3,1);st(3,0,8);st(27,0,16);ld(4,0,0);add(4,0,4);addi(0,0,16);addi(3,0,8);
+            label("alloc_slow_zero");cmp(3,4);bc(HS,"alloc_slow_done");st(31,3,0);addi(3,3,8);branch("alloc_slow_zero");
+            label("alloc_slow_done");st(0,31,0);
+            for(int r=0;r<31;r++)if(r!=28)ld(r,31,r*8);
+            addi(31,31,256);emit(0xd65f03c0);
+
+            // First-fit freed blocks, with x26 request size. No exposed free operation.
+            label("find_free");imm(0,HEAP_START);
+            label("find_loop");cmp(0,28);bc(HS,"find_none");ld(3,0,0);ld(4,0,8);zeroCmp(4);bc(NE,"find_next");cmp(3,26);bc(HS,"find_done");
+            label("find_next");add(0,0,3);branch("find_loop");
+            label("find_none");imm(0,0);label("find_done");emit(0xd65f03c0);
+
+            // Conservative non-moving collector. Start bitmap is rebuilt from the
+            // trusted block chain. An arbitrary integer resembling an interior pointer
+            // can never cause metadata or payload writes.
+            label("collect_heap");push(30);imm(19,BITMAP_START);imm(20,bitmapEnd);
+            label("gc_clear_bitmap");cmp(19,20);bc(HS,"gc_build_start");st(31,19,0);addi(19,19,8);branch("gc_clear_bitmap");
+            label("gc_build_start");imm(19,HEAP_START);
+            label("gc_build_loop");cmp(19,28);bc(HS,"gc_roots_start");ld(20,19,0);ld(3,19,8);zeroCmp(3);bc(EQ,"gc_build_next");
+            addi(0,19,16);bitmapAddress();ld(5,3,0);orReg(5,5,4);st(5,3,0);
+            label("gc_build_next");add(19,19,20);branch("gc_build_loop");
+
+            label("gc_roots_start");imm(25,MARK_START);mov(19,31);imm(20,STACK_TOP);
+            label("gc_roots_loop");cmp(19,20);bc(HS,"gc_work");ld(0,19,0);call("mark_pointer");addi(19,19,8);branch("gc_roots_loop");
+            label("gc_work");imm(3,MARK_START);cmp(25,3);bc(EQ,"gc_sweep_start");subi(25,25,8);ld(19,25,0);subi(20,19,16);ld(21,20,0);add(20,20,21);
+            label("gc_payload");cmp(19,20);bc(HS,"gc_work");ld(0,19,0);call("mark_pointer");addi(19,19,8);branch("gc_payload");
+
+            label("gc_sweep_start");imm(19,HEAP_START);imm(22,0);
+            label("gc_sweep_loop");cmp(19,28);bc(HS,"gc_trim");ld(20,19,0);add(21,19,20);ld(3,19,8);imm(4,2);cmp(3,4);bc(NE,"gc_free_block");
+            imm(3,1);st(3,19,8);imm(22,0);branch("gc_sweep_next");
+            label("gc_free_block");st(31,19,8);zeroCmp(22);bc(EQ,"gc_first_free");ld(3,22,0);add(3,3,20);st(3,22,0);branch("gc_sweep_next");
+            label("gc_first_free");mov(22,19);
+            label("gc_sweep_next");mov(19,21);branch("gc_sweep_loop");
+            label("gc_trim");zeroCmp(22);bc(EQ,"gc_done");mov(28,22);
+            label("gc_done");pop(30);emit(0xd65f03c0);
+
+            label("mark_pointer");imm(1,HEAP_START+16);cmp(0,1);bc(LO,"mark_done");cmp(0,28);bc(HS,"mark_done");
+            imm(1,8);udiv(2,0,1);msub(3,2,1,0);zeroCmp(3);bc(NE,"mark_done");
+            bitmapAddress();ld(5,3,0);andReg(5,5,4);zeroCmp(5);bc(EQ,"mark_done");
+            subi(6,0,8);ld(7,6,0);imm(2,1);cmp(7,2);bc(NE,"mark_done");
+            imm(2,2);st(2,6,0);imm(3,MARK_END);cmp(25,3);bc(HS,"memory_trap");st(0,25,0);addi(25,25,8);
+            label("mark_done");emit(0xd65f03c0);
+        }
+        void arrayRuntime(){
+            heapRuntime();
             label("array_get");ld(2,0,0);cmp(1,2);bc(HS,"memory_trap");imm(3,8);madd(0,1,3,0);ld(0,0,8);emit(0xd65f03c0);
             label("array_fill");mov(10,1);mov(11,30);call("alloc_array");ld(3,0,0);addi(4,0,8);
             label("fill_loop");zeroCmp(3);bc(EQ,"fill_done");st(10,4,0);addi(4,4,8);subi(3,3,1);branch("fill_loop");label("fill_done");mov(30,11);emit(0xd65f03c0);
@@ -1012,8 +1087,8 @@ public final class Virelc {
         System.out.println("P1: 15 parser/lexer cases passed");
         Arm64.tests();
     }
-    static void usage(){System.err.println("Usage: virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf>; virelc --self-test");}
+    static void usage(){System.err.println("Usage: virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf> [--heap-bytes N]; virelc --self-test");}
     public static void main(String[] args)throws Exception{
-        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if(args.length==5&&args[0].equals("--target")&&(args[1].equals("arm64-virt")||args[1].equals("arm64-virt-runtime"))&&args[3].equals("-o")){Path entry=Path.of(args[2]);byte[] output=Arm64.elf(args[1].equals("arm64-virt-runtime")?new RuntimeArm64().image(new Modules(entry).link(entry)):new Arm64().image(parse(Files.readString(entry,StandardCharsets.UTF_8))));Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((e.located?"":args.length>2&&args[0].equals("--target")?args[2]+":":args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
+        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if((args.length==5||args.length==7)&&args[0].equals("--target")&&(args[1].equals("arm64-virt")||args[1].equals("arm64-virt-runtime"))&&args[3].equals("-o")){Path entry=Path.of(args[2]);long heap=RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START;if(args.length==7){if(!args[1].equals("arm64-virt-runtime")||!args[5].equals("--heap-bytes")){usage();System.exit(2);}try{heap=Long.parseLong(args[6]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid heap budget");}if(heap<1024||heap>RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START||heap%8!=0)throw new Diagnostic(1,1,"heap budget must be 1024..16777216 bytes, divisible by 8");}byte[] output=Arm64.elf(args[1].equals("arm64-virt-runtime")?new RuntimeArm64(heap).image(new Modules(entry).link(entry)):new Arm64().image(parse(Files.readString(entry,StandardCharsets.UTF_8))));Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((e.located?"":args.length>2&&args[0].equals("--target")?args[2]+":":args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
     }
 }

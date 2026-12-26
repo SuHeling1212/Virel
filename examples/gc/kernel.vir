@@ -1,0 +1,27 @@
+class Base {}
+class Holder { child = new Base() }
+class Linked extends Base { holder = new Holder() }
+func garbage(n) {
+    x = new Linked()
+    x.holder.child = x
+    return n
+}
+class Box { x = 7 }
+keep = new Box()
+old = new Box()
+old.destroy()
+hold = array.fill(50,123)
+a = array.fill(70,1)
+i = 0
+while i < 100 {
+    a = array.fill(70,i)
+    garbage(i)
+    i++
+}
+io.println(a[0])
+io.println(hold[49])
+io.println(keep.x)
+io.println(old.exists())
+io.println(old.type())
+b = new Box()
+io.println(b == old)

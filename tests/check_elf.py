@@ -50,9 +50,9 @@ def trace(path):
             assert read(rn,True)+4*((w>>10)&0xfff)==0x09000018
             write(rd,0x20 if wait_reads%2==0 else 0);wait_reads+=1
         elif (w&0xffc00000) in (0xf9000000,0xf9400000): # STR/LDR X stack
-            addr=read(rn,True)+8*((w>>10)&0xfff);assert (0x40f00000<=addr<0x41000000 or 0x42000000<=addr<0x43000000) and addr%8==0,hex(addr)
+            addr=read(rn,True)+8*((w>>10)&0xfff);assert (0x40f00000<=addr<0x41000000 or 0x42000000<=addr<0x43040000 or 0x44000000<=addr<0x44800000) and addr%8==0,hex(addr)
             if w&0xffc00000==0xf9000000: stack[addr]=read(rd)
-            else: write(rd,stack[addr])
+            else: write(rd,stack.get(addr,0)) # QEMU RAM initially zero; conservative stack scan includes padding.
         elif w&0xff000000==0x37000000: # TBNZ W
             if read(rd)&(1<<((w>>19)&31)): pc=oldpc+4*signed((w>>5)&0x3fff,14)
         elif w&0x7c000000==0x14000000: # B/BL
@@ -67,6 +67,9 @@ def trace(path):
             write(rd,arithmetic(read(rn,True),(w>>10)&0xfff,True,True))
         elif w&0xffe0fc00 in (0x8b000000,0xab000000,0xeb000000,0xcb000000): # ADDS/SUBS/SUB reg
             write(rd,arithmetic(read(rn),read(rm),bool(w&0x40000000),bool(w&0x20000000)))
+        elif w&0xffe0fc00==0x8a000000: write(rd,read(rn)&read(rm)) # AND X
+        elif w&0xffe0fc00==0xaa000000: write(rd,read(rn)|read(rm)) # ORR X
+        elif w&0xffe0fc00==0x9ac02000: write(rd,read(rn)<<(read(rm)&63)) # LSLV X
         elif w&0xffff0fe0==0x9a9f07e0: write(rd,int(not cond((w>>12)&15))) # CSET alias
         elif w&0xffe0fc00==0x9b407c00: write(rd,(signed(read(rn))*signed(read(rm)))>>64) # SMULH
         elif w&0xffe08000 in (0x9b000000,0x9b008000): # MADD/MSUB
