@@ -1,0 +1,6 @@
+build/
+*.class
+*.elf
+*.img
+*.o
+*.ll
