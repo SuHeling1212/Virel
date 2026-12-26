@@ -199,9 +199,9 @@ public final class Virelc {
     }
     /** Checked integer/boolean runtime bootstrap; P3 will replace the bounded integer representation. */
     static final class RuntimeArm64 {
-        static final long STACK_TOP=0x41000000L, STACK_BOTTOM=0x40f00000L;
-        static final int FRAME=1024, EQ=0, NE=1, LO=3, MI=4, VS=6, GE=10, LT=11, GT=12, LE=13;
-        enum Ty { INT, BOOL }
+        static final long STACK_TOP=0x41000000L, STACK_BOTTOM=0x40f00000L, HEAP_START=0x42000000L, HEAP_END=0x43000000L;
+        static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, GE=10, LT=11, GT=12, LE=13;
+        enum Ty { INT, BOOL, ARRAY }
         record Fix(int index,String label,int bits){}
         record Function(Node node,String label,List<Node> params){}
         record Loop(String exit,String next){}
@@ -219,6 +219,7 @@ public final class Virelc {
         void mov(int d,int n){addi(d,n,0);} // ADD immediate aliases MOV; supports SP
         void st(int r,int base,int offset){emit(0xf9000000|((offset/8)<<10)|(base<<5)|r);}
         void ld(int r,int base,int offset){emit(0xf9400000|((offset/8)<<10)|(base<<5)|r);}
+        void madd(int d,int n,int m,int add){emit(0x9b000000|(m<<16)|(add<<10)|(n<<5)|d);}
         void cmp(int l,int r){emit(0xeb00001f|(r<<16)|(l<<5));}
         void zeroCmp(int r){emit(0xf100001f|(r<<5));} void cset(int d,int condition){emit(0x9a9f07e0|((condition^1)<<12)|d);}
         void checkStack(){imm(16,STACK_BOTTOM);mov(17,31);cmp(17,16);bc(LO,"trap");}
@@ -238,21 +239,60 @@ public final class Virelc {
             case "boolean" -> value(Boolean.valueOf(n.value),n);
             case "name" -> consts.containsKey(n.value)?value(consts.get(n.value),n):load(n.value,n);
             case "call" -> invoke(n);
+            case "array" -> array(n);
+            case "index" -> index(n);
             case "postfix","unary" -> unary(n);
             case "binary" -> binary(n);
             default -> throw error(n,"runtime expression not implemented: "+n.tag);
         };}
+        // An array is a compiler-only reference to [length, i64 elements...].
+        // Assigning a reference shares immutable contents; index mutation creates a fresh value.
+        Ty array(Node n){
+            imm(0,n.children.size());call("alloc_array");push(0);
+            for(int i=0;i<n.children.size();i++){
+                require(expr(n.children.get(i)),Ty.INT,n.children.get(i));
+                ld(1,31,0);imm(2,i);imm(3,8);madd(1,2,3,1);st(0,1,8);
+            }
+            pop(0);return Ty.ARRAY;
+        }
+        Ty index(Node n){
+            require(expr(n.children.get(0)),Ty.ARRAY,n);push(0);
+            require(expr(n.children.get(1)),Ty.INT,n);mov(1,0);pop(0);call("array_get");return Ty.INT;
+        }
+        void indexAssign(Node n,Node l,Node r){
+            Node base=l.children.get(0);
+            if(!base.tag.equals("name"))throw error(l,"array mutation requires a local array variable");
+            require(load(base.value,base),Ty.ARRAY,l);push(0);
+            require(expr(l.children.get(1)),Ty.INT,l);push(0);
+            mov(1,0);ld(0,31,16);call("array_get");
+            if(!n.value.equals("=")){
+                push(0);
+                require(expr(r),Ty.INT,r);pop(1);bop(n.value.substring(0,1),Ty.INT,Ty.INT,n);
+            }else require(expr(r),Ty.INT,r);
+            mov(2,0);pop(1);pop(0);call("array_set");bind(base.value,Ty.ARRAY,base);
+        }
+        void foreach(Node n){
+            if(consts.containsKey(n.value))throw error(n,"foreach binding collides with constant");
+            String arr=fresh("$foreach_array"),i=fresh("$foreach_index"),start=fresh("foreach"),step=fresh("step"),exit=fresh("exit");
+            require(expr(n.children.get(0)),Ty.ARRAY,n);bind(arr,Ty.ARRAY,n);
+            imm(0,0);bind(i,Ty.INT,n);Set<String> before=new LinkedHashSet<>(assigned);
+            label(start);load(arr,n);ld(2,0,0);load(i,n);cmp(0,2);bc(HS,exit);
+            mov(1,0);load(arr,n);call("array_get");bind(n.value,Ty.INT,n);
+            loops.push(new Loop(exit,step));statement(n.children.get(1));loops.pop();
+            label(step);assigned=new LinkedHashSet<>(before);load(i,n);addi(0,0,1);bind(i,Ty.INT,n);branch(start);
+            label(exit);assigned=before;assigned.remove(arr);assigned.remove(i);
+        }
         Ty unary(Node n){Node x=n.children.get(0);String op=n.value;
             if(op.equals("++")||op.equals("--")){if(!x.tag.equals("name"))throw error(n,"P2b increment needs a local variable");require(load(x.value,x),Ty.INT,x);if(n.tag.equals("postfix"))push(0);imm(1,1);emit((op.equals("++")?0xab000000:0xeb000000)|(1<<16));bc(VS,"trap");bind(x.value,Ty.INT,x);if(n.tag.equals("postfix"))pop(0);return Ty.INT;}
             if(op.equals("-")&&x.tag.equals("number"))return value(a.integer(a.evaluate(x),x).negate(),n);
-            Ty t=expr(x);switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);emit(0xeb0003e0);bc(VS,"trap");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
+            Ty t=expr(x);if(op.equals("#")){require(t,Ty.ARRAY,n);ld(0,0,0);return Ty.INT;}switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);emit(0xeb0003e0);bc(VS,"trap");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
         }
         Ty binary(Node n){String op=n.value;Ty l=expr(n.children.get(0));
             if(op.equals("and")||op.equals("or")){require(l,Ty.BOOL,n);String done=fresh("short");zeroCmp(0);bc(op.equals("and")?EQ:NE,done);require(expr(n.children.get(1)),Ty.BOOL,n);label(done);return Ty.BOOL;}
             push(0);Ty r=expr(n.children.get(1));pop(1);return bop(op,l,r,n);
         }
         Ty bop(String op,Ty l,Ty r,Node n){
-            if(op.equals("==")||op.equals("!=")){require(r,l,n);cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
+            if(op.equals("==")||op.equals("!=")){require(r,l,n);if(l==Ty.ARRAY){call("array_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
             require(l,Ty.INT,n);require(r,Ty.INT,n);
             switch(op){
                 case "+"->{emit(0xab000020);bc(VS,"trap");}
@@ -263,18 +303,19 @@ public final class Virelc {
                 default->throw error(n,"unsupported runtime operator: "+op);
             }return Ty.INT;
         }
-        Ty invoke(Node n){String name=a.path(n.children.get(0));int count=n.children.size()-1;Function f=functions.get(name+"/"+count);if(f==null)throw error(n,"unresolved runtime function: "+name+"/"+count);for(int i=1;i<n.children.size();i++){require(expr(n.children.get(i)),Ty.INT,n);push(0);}for(int i=count-1;i>=0;i--)pop(i);call(f.label);return Ty.INT;}
+        Ty invoke(Node n){String name=a.path(n.children.get(0));int count=n.children.size()-1;if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");require(expr(n.children.get(1)),Ty.INT,n);push(0);require(expr(n.children.get(2)),Ty.INT,n);mov(1,0);pop(0);call("array_fill");return Ty.ARRAY;}Function f=functions.get(name+"/"+count);if(f==null)throw error(n,"unresolved runtime function: "+name+"/"+count);for(int i=1;i<n.children.size();i++){require(expr(n.children.get(i)),Ty.INT,n);push(0);}for(int i=count-1;i>=0;i--)pop(i);call(f.label);return Ty.INT;}
         Optional<Object> staticValue(Node n){try{return Optional.of(a.evaluate(n));}catch(Diagnostic ignored){return Optional.empty();}}
         void text(String s){for(byte b:s.getBytes(StandardCharsets.UTF_8)){imm(0,b&255);call("putc");}}
-        void print(Node n){Optional<Object> v=staticValue(n);if(v.isPresent()){text(v.get().toString());return;}Ty t=expr(n);if(t==Ty.INT)call("printnum");else{String no=fresh("false"),done=fresh("boolend");zeroCmp(0);bc(EQ,no);text("true");branch(done);label(no);text("false");label(done);}}
+        void print(Node n){Optional<Object> v=staticValue(n);if(v.isPresent()){text(v.get().toString());return;}Ty t=expr(n);if(t==Ty.INT)call("printnum");else if(t==Ty.ARRAY)call("printarray");else{String no=fresh("false"),done=fresh("boolend");zeroCmp(0);bc(EQ,no);text("true");branch(done);label(no);text("false");label(done);}}
         void callStatement(Node n){String name=a.path(n.children.get(0));if(name.equals("io.print")||name.equals("io.println")){if(n.children.size()!=2)throw error(n,"expected one argument");print(n.children.get(1));if(name.equals("io.println"))text("\r\n");return;}if(name.equals("hardware.halt")){if(n.children.size()!=1)throw error(n,"halt takes no arguments");branch("halt");return;}expr(n);}
         void statement(Node n){switch(n.tag){
             case "program","block"->{for(Node x:n.children)statement(x);}
-            case "assign"->{Node l=n.children.get(0),r=n.children.get(1);if(!l.tag.equals("name"))throw error(l,"P2b assignment only supports local variable names");Ty t;if(n.value.equals("="))t=expr(r);else{Ty old=load(l.value,l);push(0);Ty next=expr(r);pop(1);t=bop(n.value.substring(0,1),old,next,n);}bind(l.value,t,l);}
+            case "assign"->{Node l=n.children.get(0),r=n.children.get(1);if(l.tag.equals("index")){indexAssign(n,l,r);break;}if(!l.tag.equals("name"))throw error(l,"assignment requires a local variable or array element");Ty t;if(n.value.equals("="))t=expr(r);else{Ty old=load(l.value,l);push(0);Ty next=expr(r);pop(1);t=bop(n.value.substring(0,1),old,next,n);}bind(l.value,t,l);}
             case "expression"->{Node x=n.children.get(0);if(x.tag.equals("call"))callStatement(x);else expr(x);}
             case "if"->{require(expr(n.children.get(0)),Ty.BOOL,n);String no=fresh("else"),end=fresh("ifend");zeroCmp(0);bc(EQ,no);Set<String> before=new LinkedHashSet<>(assigned);statement(n.children.get(1));Set<String> yes=new LinkedHashSet<>(assigned);branch(end);label(no);assigned=new LinkedHashSet<>(before);if(n.children.size()>2)statement(n.children.get(2));assigned.retainAll(yes);label(end);}
             case "while"->{String start=fresh("while"),exit=fresh("exit");Set<String> before=new LinkedHashSet<>(assigned);label(start);require(expr(n.children.get(0)),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);loops.push(new Loop(exit,start));statement(n.children.get(1));loops.pop();branch(start);label(exit);assigned=before;}
             case "for"->{statement(n.children.get(0));Set<String> before=new LinkedHashSet<>(assigned);String start=fresh("for"),step=fresh("step"),exit=fresh("exit");label(start);require(expr(n.children.get(1)),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);loops.push(new Loop(exit,step));statement(n.children.get(3));loops.pop();label(step);assigned=new LinkedHashSet<>(before);statement(n.children.get(2));branch(start);label(exit);assigned=before;}
+            case "foreach"->foreach(n);
             case "break","continue"->{if(loops.isEmpty())throw error(n,"loop control outside loop");branch(n.tag.equals("break")?loops.peek().exit:loops.peek().next);}
             case "return"->{if(returnLabel==null)throw error(n,"return outside function");if(n.children.size()!=1)throw error(n,"P2b function must return an integer");require(expr(n.children.get(0)),Ty.INT,n);branch(returnLabel);}
             case "empty"->{}
@@ -282,15 +323,39 @@ public final class Virelc {
         }}
         boolean returns(Node n){if(n.tag.equals("return"))return true;if(n.tag.equals("block")){for(Node c:n.children)if(returns(c))return true;}return n.tag.equals("if")&&n.children.size()==3&&returns(n.children.get(1))&&returns(n.children.get(2));}
         void function(Function f){Node body=f.node.children.get(f.node.children.size()-1);if(!returns(body))throw error(f.node,"function lacks explicit integer return on all paths");String ret=fresh("ret");reset(ret);label(f.label);prologue();for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);if(types.containsKey(p.value)||consts.containsKey(p.value))throw error(p,"duplicate parameter or constant collision");types.put(p.value,Ty.INT);assigned.add(p.value);st(i,29,slot(p.value,p));}statement(body);branch("trap");label(ret);epilogue();}
+        void arrayRuntime(){
+            // x28 is the private arena cursor, never exposed to the source language.
+            // All allocations are length-checked BEFORE pointer arithmetic.
+            label("alloc_array");
+            imm(3,(HEAP_END-HEAP_START)/8-1);cmp(0,3);bc(HI,"memory_trap");
+            imm(3,8);madd(4,0,3,28);addi(4,4,8);imm(5,HEAP_END);cmp(4,5);bc(HI,"memory_trap");
+            st(0,28,0);mov(0,28);mov(28,4);emit(0xd65f03c0);
+            label("array_get");ld(2,0,0);cmp(1,2);bc(HS,"memory_trap");imm(3,8);madd(0,1,3,0);ld(0,0,8);emit(0xd65f03c0);
+            label("array_fill");mov(10,1);mov(11,30);call("alloc_array");ld(3,0,0);addi(4,0,8);
+            label("fill_loop");zeroCmp(3);bc(EQ,"fill_done");st(10,4,0);addi(4,4,8);subi(3,3,1);branch("fill_loop");label("fill_done");mov(30,11);emit(0xd65f03c0);
+            // Bounds check original index, copy immutable value, update the fresh allocation.
+            label("array_set");ld(3,0,0);cmp(1,3);bc(HS,"memory_trap");mov(10,0);mov(11,30);mov(12,1);mov(13,2);mov(0,3);call("alloc_array");
+            ld(3,0,0);addi(4,10,8);addi(5,0,8);
+            label("copy_loop");zeroCmp(3);bc(EQ,"copy_done");ld(6,4,0);st(6,5,0);addi(4,4,8);addi(5,5,8);subi(3,3,1);branch("copy_loop");
+            label("copy_done");imm(3,8);madd(4,12,3,0);st(13,4,8);mov(30,11);emit(0xd65f03c0);
+            label("array_equal");ld(2,0,0);ld(3,1,0);cmp(2,3);bc(NE,"arrays_differ");addi(0,0,8);addi(1,1,8);
+            label("array_eq_loop");zeroCmp(2);bc(EQ,"arrays_equal");ld(3,0,0);ld(4,1,0);cmp(3,4);bc(NE,"arrays_differ");addi(0,0,8);addi(1,1,8);subi(2,2,1);branch("array_eq_loop");
+            label("arrays_differ");imm(0,0);emit(0xd65f03c0);label("arrays_equal");imm(0,1);emit(0xd65f03c0);
+            label("printarray");push(30);push(19);push(20);mov(19,0);ld(20,19,0);addi(19,19,8);text("[");
+            label("printarray_loop");zeroCmp(20);bc(EQ,"printarray_end");ld(0,19,0);call("printnum");addi(19,19,8);subi(20,20,1);zeroCmp(20);bc(EQ,"printarray_end");text(", ");branch("printarray_loop");
+            label("printarray_end");text("]");pop(20);pop(19);pop(30);emit(0xd65f03c0);
+            label("memory_trap");text("Virel trap: array bounds or heap capacity violation\r\n");branch("halt");
+        }
         void runtime(){
             label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
             // Signed decimal formatting, unsigned absolute magnitude; handles Long.MIN_VALUE.
             label("printnum");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
+            arrayRuntime();
             label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
         }
         byte[] image(Node program){
             for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(n.tag.equals("const")){if(consts.containsKey(n.value))throw error(n,"duplicate constant");consts.put(n.value,a.evaluate(n.children.get(0)));}else if(n.tag.equals("func")){List<Node> ps=n.children.subList(0,n.children.size()-1);if(ps.size()>8)throw error(n,"P2b supports up to eight integer arguments");String key=n.value+"/"+ps.size();if(functions.putIfAbsent(key,new Function(n,fresh("fn"),List.copyOf(ps)))!=null)throw error(n,"duplicate function "+key);}}
-            imm(16,STACK_TOP);mov(31,16);imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);
+            imm(16,STACK_TOP);mov(31,16);imm(28,HEAP_START);imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);
             reset(null);prologue();for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(!Set.of("func","const").contains(n.tag))statement(n);}branch("halt");for(Function f:functions.values())function(f);runtime();resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
         }
     }
@@ -347,7 +412,7 @@ public final class Virelc {
                 for(Node x:n.children.get(0).children)collect(m,x,inner,exported);
             }else if(n.tag.equals("func")||n.tag.equals("const")){
                 String q=qualify(scope,n.value), key=q+(n.tag.equals("func")?"/"+(n.children.size()-1):"");
-                if(Set.of("io.print","io.println","hardware.halt").contains(q))throw fail(n,"reserved built-in name: "+q);
+                if(Set.of("io.print","io.println","hardware.halt","array.fill").contains(q))throw fail(n,"reserved built-in name: "+q);
                 Symbol sym=new Symbol(key,m.prefix+q,scope,exported,n);
                 if(m.own.putIfAbsent(key,sym)!=null||m.imported.containsKey(key))throw fail(n,"duplicate or imported definition: "+key);
                 definitions.add(new Definition(sym,m));
@@ -357,6 +422,7 @@ public final class Virelc {
         void variables(Node n,Set<String> out){
             if(Set.of("func","class","namespace","const").contains(n.tag))return;
             if(n.tag.equals("assign")&&n.children.get(0).tag.equals("name"))out.add(n.children.get(0).value);
+            if(n.tag.equals("foreach"))out.add(n.value);
             for(Node c:n.children)variables(c,out);
         }
         Symbol lookup(Module m,String scope,String key,Node at){
@@ -386,7 +452,8 @@ public final class Virelc {
                 if(x!=null)return name(n,x.internal);
                 if(top&&n.tag.equals("name"))return name(n,m.prefix+p);
             }
-            return node(n,n.value,n.children.stream().map(c->rewrite(m,c,scope,locals,top)).toList());
+            if(n.tag.equals("foreach")&&!locals.contains(n.value)&&lookup(m,scope,n.value,n)!=null)throw fail(n,"foreach binding collides with constant");
+            return node(n,top&&n.tag.equals("foreach")?m.prefix+n.value:n.value,n.children.stream().map(c->rewrite(m,c,scope,locals,top)).toList());
         }
         Node definition(Definition d){
             Symbol x=d.symbol;Module m=d.module;Node n=x.node;

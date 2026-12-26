@@ -41,7 +41,7 @@ A deliberately small, dependency-free direct AArch64 encoder emits an ELF64 exec
 ./tests/runtime.sh
 ```
 
-This target adds runtime integer/boolean locals, assignment, if/else, while, C-style for, break/continue, function calls (up to eight integer arguments), return values, recursion, short-circuit boolean expressions, UART decimal formatting, and guarded stack frames. A separate legacy `arm64-virt` target remains for compile-time-only bootstraps. The runtime is **not yet full Virel**: current integers at runtime are checked signed 64-bit, exact out-of-range constants are rejected and overflow/non-integer division trap instead of silently producing incorrect results. P3 must replace this restriction with arbitrary precision; negative modulo, dynamic strings, arrays, maps, class objects and hardware capabilities are pending. The test runner verifies emitted instructions with a small independent tracer and negative cases; it does not substitute for actual QEMU/physical hardware.
+This target adds runtime integer/boolean locals, assignment, if/else, while, C-style for, break/continue, function calls (up to eight integer arguments), return values, recursion, short-circuit boolean expressions, UART decimal formatting, and guarded stack frames. A separate legacy `arm64-virt` target remains for compile-time-only bootstraps. The runtime is **not yet full Virel**: current integers at runtime are checked signed 64-bit, exact out-of-range constants are rejected and overflow/non-integer division trap instead of silently producing incorrect results. P3 must replace this restriction with arbitrary precision; negative modulo, dynamic strings, general arrays/maps, class objects and hardware capabilities are pending. The test runner verifies emitted instructions with a small independent tracer and negative cases; it does not substitute for actual QEMU/physical hardware.
 
 `./tests/qemu.sh` requires `qemu-system-aarch64` and performs actual virtual-machine boot/UART acceptance for both native targets. The GitHub workflow uses the exact commit, has read-only permissions, no third-party actions, and records the official Ubuntu QEMU test package/version. A successful instruction trace is not treated as a QEMU pass.
 
@@ -56,3 +56,13 @@ Local genuine boot validation passed with isolated QEMU 10.0.13 on the cloud exe
 ```
 
 Local `import` exposes the referenced file's public functions/constants without running its top-level statements. `include` exposes the same definitions and runs top-level statements once per physical file, in source order. Nested namespaces and name/arity overloads are resolved statically. Private definitions are file-local (namespace-private definitions are additionally limited to that namespace and descendants). No implicit re-export, no mutable globals shared across functions, no executable statements in namespaces, no dynamic loader, no arbitrary filesystem or network resolution. Paths are relative to the declaring file, restricted to the entry file directory tree including symlink checks. Duplicate definitions, ambiguous imports and module cycles are errors. Function bodies of imported modules are compiled even if unused.
+
+
+## P3a: checked integer arrays
+
+```sh
+./virelc --target arm64-virt-runtime examples/array-kernel.vir -o build/array.elf
+./tests/arrays.sh
+```
+
+Native homogeneous integer arrays support literal construction, `array.fill(length, integer)`, zero-based indexing, checked index assignment/compound assignment, `#array`, structural equality, foreach snapshot iteration and printing actual contents. Array assignment uses value semantics: a mutation copies the immutable backing allocation before publishing the new value. No source-visible pointer or integer-to-reference conversion exists. Allocation checks length, overflow and remaining capacity; negative/out-of-bounds indexing and exhausted allocation trap. The initial private array arena is 16 MiB, separate from code and stack, without reclamation yet. This is a deliberately bounded bootstrap, **not** an MMU/process isolation or garbage-collection implementation. Function arguments/returns remain i64-only; heterogeneous/nested arrays, maps, reference objects, arbitrary precision and automatic heap reclamation are still pending.

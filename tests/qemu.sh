@@ -37,3 +37,9 @@ PY
 check arm64-virt examples/hello-kernel.vir 'Hello from Virel!'
 check arm64-virt-runtime examples/runtime-kernel.vir '40\n720\n42\n-9223372036854775808\ntrue\n4\n2'
 check arm64-virt-runtime examples/modules/kernel.vir 'console initialized\n3\n42\n7\n6'
+check arm64-virt-runtime examples/array-kernel.vir '[1, 9, 3]\n[5, 2, 3]\n3\n9\ntrue\ntrue\n[-8, -8, -8]\n13\n[]\n13\n[100, 9, 3]\n22'
+printf '%s\n' 'a=[1]; a[-1]=2; io.println("must not execute")' > "$TMP/bounds.vir"
+check arm64-virt-runtime "$TMP/bounds.vir" 'Virel trap: array bounds or heap capacity violation'
+# Exact full-arena allocation succeeds, then another allocation traps without wrapping.
+printf '%s\n' 'a=array.fill(2097151,7); io.println(a[2097150]); b=[]' > "$TMP/exhaustion.vir"
+check arm64-virt-runtime "$TMP/exhaustion.vir" '7\nVirel trap: array bounds or heap capacity violation'

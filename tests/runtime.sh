@@ -56,7 +56,9 @@ reject 'func f(x) { if x>0 { return 1 } }; io.println(f(1))'
 reject 'func f(a,a) { return a }; io.println(f(1,2))'
 reject 'break'
 reject 'x=99999999999999999999999999'
-reject 'x=[1,2,3]'
+reject 'x=[1,true,3]'
 echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 
 ./tests/modules.sh
+
+./tests/arrays.sh
