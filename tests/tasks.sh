@@ -113,3 +113,6 @@ echo 'IRQ.signal(42); io.println(IRQ.wait(42,6250000)); io.println(IRQ.wait(63,6
 ./virelc --target arm64-virt-runtime "$t/spi.vir" -o "$t/spi" --mmu on --allow-hardware timer,spi
 run_image "$t/spi" '42\n27\n63'
 if build "$t/spi.vir" "$d/a.vir" "$d/b.vir"; then exit 1; fi
+./virelc --target arm64-virt-runtime examples/smp/kernel.vir -o "$t/smp" --mmu on --allow-hardware timer --task-a "$d/a.vir" --worker examples/smp/worker.vir --opt-level 3
+VIREL_CPUS=2 run_image "$t/smp" 'true\n20000'
+VIREL_CPUS=2 run_image "$t/smp" 'true\n20000'

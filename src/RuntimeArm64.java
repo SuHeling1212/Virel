@@ -62,7 +62,7 @@ final class RuntimeArm64 {
         folds.put(n,Optional.ofNullable(result));return result;
     }
     final long STACK_TOP,STACK_BOTTOM,HEAP_START,HEAP_END,BITMAP_START,MARK_START,MARK_END,LINE_CR_PENDING,HANDLER;
-    final boolean user;
+    final boolean user,worker;
     UserContext tasks;
     RuntimeArm64(){this(16777216);}
     RuntimeArm64(long bytes){this(bytes,Set.of());}
@@ -71,11 +71,14 @@ final class RuntimeArm64 {
         this(bytes,hardware,optLevel,optBudget,false);
     }
     RuntimeArm64(long bytes,Set<String> hardware,int optLevel,long optBudget,boolean user){
-        this.user=user;
-        STACK_TOP=user?0x80600000L:0x41000000L;STACK_BOTTOM=STACK_TOP-0x100000;
+        this(bytes,hardware,optLevel,optBudget,user,false);
+    }
+    RuntimeArm64(long bytes,Set<String> hardware,int optLevel,long optBudget,boolean user,boolean worker){
+        this.user=user;this.worker=worker;
+        STACK_TOP=worker?0x43400000L:user?0x80600000L:0x41000000L;STACK_BOTTOM=STACK_TOP-0x100000;
         HANDLER=STACK_TOP-48;LINE_CR_PENDING=STACK_TOP-8;
-        HEAP_START=user?STACK_TOP:0x42000000L;HEAP_END=user?0x80800000L:0x43000000L;
-        BITMAP_START=HEAP_END;MARK_START=user?0x80a00000L:0x44000000L;MARK_END=MARK_START+0x800000;
+        HEAP_START=worker?STACK_TOP:user?STACK_TOP:0x42000000L;HEAP_END=worker?0x43600000L:user?0x80800000L:0x43000000L;
+        BITMAP_START=HEAP_END;MARK_START=worker?0x43800000L:user?0x80a00000L:0x44000000L;MARK_END=MARK_START+0x800000;
         this.hardware=Set.copyOf(hardware);this.optLevel=optLevel;this.optBudget=optBudget;
         if(bytes<1024||bytes>HEAP_END-HEAP_START||bytes%8!=0)throw new IllegalArgumentException("heap budget must be 1024..16777216 bytes, divisible by 8");
         heapEnd=HEAP_START+bytes;bitmapEnd=BITMAP_START+((bytes+511)/512)*8;
@@ -157,7 +160,7 @@ final class RuntimeArm64 {
     static final Map<String,Integer> CORE_BUILTINS=Map.ofEntries(
         Map.entry("number",1),Map.entry("boolean",1),Map.entry("type",1),Map.entry("is",2),Map.entry("assert",1),
         Map.entry("math.abs",1),Map.entry("math.min",2),Map.entry("math.max",2),Map.entry("math.floor",1),Map.entry("math.ceil",1),Map.entry("math.round",1),Map.entry("math.pow",2),Map.entry("math.gcd",2),Map.entry("math.lcm",2),Map.entry("math.sum",1),Map.entry("math.sqrt",1));
-    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.waitDevice","Timer.arm","Timer.interrupts","CPU.level","CPU.id","IRQ.wait","IRQ.signal","Pages.allocate","Pages.free","Pages.map","Pages.unmap","CPU.create","CPU.resume","CPU.release","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value","CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB","Shared.load","Shared.store","Shared.fetchAdd","Shared.fence");
+    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.waitDevice","Timer.arm","Timer.interrupts","CPU.level","CPU.id","CPU.start","IRQ.wait","IRQ.signal","Pages.allocate","Pages.free","Pages.map","Pages.unmap","CPU.create","CPU.resume","CPU.release","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value","CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB","Shared.load","Shared.store","Shared.fetchAdd","Shared.fence");
     static boolean capability(Ty t){return t==Ty.MEMORY||t==Ty.UART||t==Ty.REGISTER;}
     record Fix(int index,String label,int bits){}
     record Function(Node node,List<Node> params,Klass owner,boolean constructor){}
@@ -395,6 +398,10 @@ final class RuntimeArm64 {
         if(m==null)return Ty.VOID;Unit u=methodUnit(m,args,n);call(u.label);finishCall(cleanup);return u.result;
     }
     void capArity(Node n,String name,int count){
+        if(name.equals("CPU.start")){
+            if(tasks==null||tasks.secondary==null||count!=0)throw error(n,"CPU.start() requires --worker");
+            return;
+        }
         if(name.startsWith("IRQ.")){
             if(!timer()||!mmuEnabled||!hardware.contains("spi")||count!=(name.equals("IRQ.wait")?2:1))
                 throw error(n,"IRQ requires timer,spi, MMU and correct arity");
@@ -411,7 +418,7 @@ final class RuntimeArm64 {
         if(name.equals("Timer.waitDevice")&&!hardware.contains("uart0"))throw error(n,"requires uart0");
         if(name.startsWith("Shared.")){
             int arity=switch(name){case "Shared.fence"->0;case "Shared.load"->1;default->2;};
-            if((!user&&tasks==null)||count!=arity)throw error(n,"shared page requires tasks and correct arity");
+            if((!user&&!worker&&tasks==null)||count!=arity)throw error(n,"shared page requires tasks and correct arity");
             return;
         }
         if(name.startsWith("CPU.map")||name.startsWith("CPU.unmap")){
@@ -448,6 +455,7 @@ final class RuntimeArm64 {
     }
     Ty capCallType(Node n,String name,List<Ty> args){
         capArity(n,name,args.size());
+        if(name.equals("CPU.start"))return Ty.BOOL;
         if(name.startsWith("IRQ.")){
             for(Ty t:args)checkKnown(t,Ty.INT,n);
             return args.size()==1?Ty.VOID:Ty.INT;
@@ -481,6 +489,7 @@ final class RuntimeArm64 {
             case "Memory.allocate"->{if(count==1)imm(1,17);call("region_alloc");}
             case "Memory.sizeOf"->call("region_size");
             case "Memory.pageSize"->numberLiteral(4096);
+            case "CPU.start"->call("cpu_start");
             case "IRQ.wait","IRQ.signal"->new TimerIRQ(this).spi(name);
             case "Timer.waitDevice"->{call("device_wait");call("num_encode");}
             case "Timer.wait"->call("irq_wait");
@@ -2052,7 +2061,7 @@ final class RuntimeArm64 {
         for(int i=16;i<25;i++)tableEntry(PT_RAM,i,0x40000000L+0x200000L*i|rw);
         for(int i=32;i<36;i++)tableEntry(PT_RAM,i,0x40000000L+0x200000L*i|rw);
         tableEntry(PT_RAM,40,PT_ROOT|rw);
-        imm(0,0xff04);emit(0xd518a200); // MAIR_EL1
+        label("install_tables");imm(0,0xff04);emit(0xd518a200); // MAIR_EL1
         imm(0,(2L<<32)|(2L<<30)|(1L<<23)|(25L<<16)|(3L<<12)|(1L<<10)|(1L<<8)|25L);emit(0xd5182040); // TCR_EL1
         imm(0,PT_ROOT);emit(0xd5182000);imm(0,0);emit(0xd5182020); // TTBR0/1_EL1
         emit(0xd5033f9f);emit(0xd508871f);emit(0xd5033b9f);emit(0xd5033fdf); // DSB, TLBI VMALLE1, DSB, ISB
@@ -2086,7 +2095,7 @@ final class RuntimeArm64 {
         FlowIR ir=new FlowIR(this);
         optimized=ir.optimize(optimized);
         if(optimized==program)return checked;
-        RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget,user);next.tasks=tasks;
+        RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget,user,worker);next.tasks=tasks;
         next.nativeObject=nativeObject;next.mmuEnabled=mmuEnabled;
         next.mmuProbe=mmuProbe;
         byte[] candidate;
@@ -2106,7 +2115,7 @@ final class RuntimeArm64 {
         for(Function f:functions.values())shapeCheck(f.node.children().get(f.node.children().size()-1));
         infer(program);
         if(mmuEnabled)mmuVectors();
-        imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);if(!user){imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);}
+        imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);if(!user&&!worker){imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);}
         if(timer()&&!mmuEnabled)throw error(program,"timer requires --mmu on");
         if(mmuEnabled){call("mmu_enable");mmuProbe();if(timer())call("irq_init");}
         reset(null);prologue();for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(!Set.of("func","const","class").contains(n.tag()))statement(n);}branch("halt");for(Unit u:units.values())function(u);runtime();if(nativeObject!=null)nativeObject.emit(this);resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();

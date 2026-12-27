@@ -14,11 +14,18 @@ final class UserContext {
             if(code[i].length>BLOCK)throw new Diagnostic(1,1,"task exceeds 2 MiB");
         }
     }
+    byte[] secondary;
+    int slots(){return secondary==null?RAM.length:RAM.length-1;}
+    void worker(Path path,int opt,long budget)throws Exception{
+        secondary=new RuntimeArm64(BLOCK,Set.of(),opt,budget,false,true).image(new Modules(path).link(path));
+        if(secondary.length>BLOCK)throw new Diagnostic(1,1,"worker exceeds 2 MiB");
+    }
     byte[] pack(byte[] kernel){
         int start=(int)(0x40200000L-Arm64.LOAD);
         if(kernel.length>start)throw new Diagnostic(1,1,"kernel overlaps task code");
-        byte[] out=Arrays.copyOf(kernel,start+BLOCK*(code[1]==null?1:2));
+        byte[] out=Arrays.copyOf(kernel,start+BLOCK*(secondary!=null?3:code[1]==null?1:2));
         for(int i=0;i<2;i++)if(code[i]!=null)System.arraycopy(code[i],0,out,start+i*BLOCK,code[i].length);
+        if(secondary!=null)System.arraycopy(secondary,0,out,start+2*BLOCK,secondary.length);
         return out;
     }
     static final long[] RAM={0x46000000L,0x47000000L,0x41000000L,0x45200000L,0x43200000L};
@@ -82,7 +89,7 @@ final class UserContext {
     }
     void dispatch(RuntimeArm64 a,String op){
         String end=a.fresh("dispatch_end");
-        for(int i=2;i<RAM.length;i++){
+        for(int i=2;i<slots();i++){
             String next=a.fresh("next_slot");
             a.imm(3,context(i));a.ld(4,3,296);
             if(op.equals("CPU.create")){
@@ -114,6 +121,17 @@ final class UserContext {
         a.label(end);
     }
     void emit(RuntimeArm64 a){
+        if(secondary!=null){
+            long entry=Arm64.LOAD+a.a.code.size()*4L;
+            a.emit(0xd5034fdf); // secondary starts with interrupts masked
+            a.imm(0,Arm64.LOAD+a.labels.get("mmu_vectors")*4L);a.emit(0xd518c000);
+            a.call("install_tables");
+            a.imm(0,0x40600000L);a.emit(0xd61f0000);
+            a.label("cpu_start");a.emit(0xd5033f9f);
+            a.imm(0,0xc4000003L);a.imm(1,1);a.imm(2,entry);a.imm(3,0);
+            a.emit(0xd4000002); // PSCI CPU_ON, HVC #0
+            a.zeroCmp(0);a.cset(0,RuntimeArm64.EQ);a.emit(0xd65f03c0);
+        }
         for(int i=0;i<RAM.length;i++)if(i>=2||code[i]!=null){
             a.label("enter"+i);a.push(30);a.call("cap_u64");a.pop(30);
             a.zeroCmp(0);a.bc(RuntimeArm64.EQ,"irq_range");

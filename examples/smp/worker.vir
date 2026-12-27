@@ -1,0 +1,6 @@
+i=0
+while i<10000 {
+    Shared.fetchAdd(0,1)
+    i++
+}
+Shared.store(1,1)

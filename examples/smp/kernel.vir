@@ -1,0 +1,10 @@
+Shared.store(0,0)
+Shared.store(1,0)
+io.println(CPU.start())
+i=0
+while i<10000 {
+    Shared.fetchAdd(0,1)
+    i++
+}
+while Shared.load(1)==0 {}
+io.println(Shared.load(0))

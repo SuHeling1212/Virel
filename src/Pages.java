@@ -11,7 +11,7 @@ final class Pages {
             // x0 task, x1 virtual page 1..256, x2 frame ID when mapping.
             String ready=a.fresh("table_ready");
             a.zeroCmp(0);a.bc(RuntimeArm64.EQ,fail);
-            for(int i=2;i<UserContext.RAM.length;i++){
+            for(int i=2;i<a.tasks.slots();i++){
                 a.imm(3,a.tasks.context(i));a.ld(4,3,296);a.imm(5,a.tasks.grant(i));
                 a.cmp(0,4);a.bc(RuntimeArm64.EQ,ready);
             }
@@ -40,7 +40,7 @@ final class Pages {
         }else{
             a.imm(3,0x747L|(3L<<53));a.add(7,7,3);
             if(free){
-                for(int i=2;i<UserContext.RAM.length;i++){
+                for(int i=2;i<a.tasks.slots();i++){
                     long table=a.tasks.grant(i);
                     a.imm(3,table+8);a.imm(4,table+2056);
                     String loop=a.fresh("revoke"),next=a.fresh("skip");
