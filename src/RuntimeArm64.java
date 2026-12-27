@@ -284,6 +284,7 @@ final class RuntimeArm64 {
     void requireValue(Ty t,Node n){if(t==Ty.VOID||t==Ty.UNKNOWN)throw error(n,"expression does not produce a resolved value");}
     int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=frameBytes;frameBytes+=8;slots.put(name,next);return next;}
     void reset(String ret){expectedReturn=null;currentClass=null;slots=new LinkedHashMap<>();types=new LinkedHashMap<>();assigned=new LinkedHashSet<>();returnLabel=ret;loops.clear();}
+    Map<Node,DynamicSum> dynamicSums=Map.of();
     String hotLocal;
     void readLocal(int reg,String name){if(name.equals(hotLocal))mov(reg,18);else ld(reg,29,slots.get(name));}
     void bind(String name,Ty t,Node n){if(name.equals("this"))throw error(n,"cannot rebind this");requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&!assignable(t,prev))throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));initOwnership(name,t);if(name.equals(hotLocal))mov(18,0);assigned.add(name);}
@@ -1390,7 +1391,8 @@ final class RuntimeArm64 {
             Set<String> before=new LinkedHashSet<>(assigned);
             if(optLevel>=2){
                 int pos=a.code.size();
-                if(neon)new NeonLoop(this).attempt(n,exit);
+                if(dynamicSums.containsKey(n))dynamicSums.get(n).emit(this,exit);
+                if(a.code.size()==pos&&neon)new NeonLoop(this).attempt(n,exit);
                 if(a.code.size()==pos)new ModLoop(this).attempt(n,exit);
                 if(a.code.size()==pos)new RegisterLoop(this).attempt(n,exit);
             }
@@ -1537,10 +1539,10 @@ final class RuntimeArm64 {
         optimized=inline.optimize(optimized);
         FlowIR ir=new FlowIR(this);
         optimized=ir.optimize(optimized);
-        optimized=new LlvmPass(this).optimize(optimized);
-        if(optimized==program)return checked;
+        LlvmPass llvm=new LlvmPass(this);optimized=llvm.optimize(optimized);
+        if(optimized==program&&llvm.dynamic.isEmpty())return checked;
         RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget,user,worker);next.tasks=tasks;
-        next.neon=neon;next.nativeObject=nativeObject;next.mmuEnabled=mmuEnabled;
+        next.dynamicSums=llvm.dynamic;next.neon=neon;next.nativeObject=nativeObject;next.mmuEnabled=mmuEnabled;
         next.mmuProbe=mmuProbe;
         byte[] candidate;
         try{candidate=next.emitImage(optimized);}

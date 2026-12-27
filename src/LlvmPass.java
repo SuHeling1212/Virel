@@ -13,6 +13,8 @@ final class LlvmPass {
     private int helperId,verifiedCalls,verifiedPredicates;
     private static final Map<String,String> predicates=Map.of(
         "==","eq","!=","ne","<","slt",">","sgt","<=","sle",">=","sge");
+    private final List<Node> loops=new ArrayList<>();
+    final Map<Node,DynamicSum> dynamic=new IdentityHashMap<>();
     private final List<LlvmRegion> regions=new ArrayList<>();
     private final List<Unit> batch = new ArrayList<>();
     private final Map<Node,Node> accepted = new IdentityHashMap<>();
@@ -184,6 +186,7 @@ final class LlvmPass {
     }
     private void collect(Node n){
         if(batch.size()>=128||!a.optStep())return;
+        if(loops.size()<32&&DynamicSum.match(a,n)!=null)loops.add(n);
         if(n.tag().equals("block")||n.tag().equals("program")){
             for(int i=0;i<n.children().size()&&regions.size()<32&&a.optStep();i++){
                 LlvmRegion r=LlvmRegion.tryBuild(a,n.children(),i,regions.size());
@@ -211,11 +214,12 @@ final class LlvmPass {
         if(opt==null)opt="opt-19";
         if(opt.isBlank()||opt.equals("off"))return program;
         collect(program);
-        if(batch.isEmpty()&&regions.isEmpty())return program;
+        if(batch.isEmpty()&&regions.isEmpty()&&loops.isEmpty())return program;
         StringBuilder ir=new StringBuilder();
         for(int i=0;i<batch.size();i++)ir.append(batch.get(i).ir(i));
         try{
             for(var region:regions)ir.append(region.ir());
+            for(int i=0;i<loops.size();i++)ir.append(DynamicSum.match(a,loops.get(i)).ir(i));
             Path dir=Files.createTempDirectory("virel-llvm");
             Path in=dir.resolve("in.ll"),out=dir.resolve("out.ll");
             try{
@@ -227,8 +231,17 @@ final class LlvmPass {
                     if(!p.waitFor(5,TimeUnit.SECONDS)||p.exitValue()!=0||Files.size(out)>1048576)return program;
                 }finally{if(p.isAlive())p.destroyForcibly();}
                 String result=Files.readString(out);
+                for(int i=0;i<loops.size();i++){
+                    Node loop=loops.get(i);
+                    DynamicSum d=DynamicSum.match(a,loop);
+                    if(d.verified(result,i)){
+                        dynamic.put(loop,d);
+                        accepted.put(loop,loop);
+                    }
+                }
+                if(!dynamic.isEmpty())System.out.println("LLVM verified dynamic sums="+dynamic.size());
                 for(int i=0;i<regions.size();i++)regions.get(i).accept(result,i,accepted);
-                if(!accepted.isEmpty())System.out.println("LLVM verified closed regions="+accepted.size());
+                if(accepted.size()>dynamic.size())System.out.println("LLVM verified closed regions="+(accepted.size()-dynamic.size()));
                 for(int i=0;i<batch.size();i++){
                     int start=result.indexOf("@p"+i+"(");
                     if(start<0)continue;
