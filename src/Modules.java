@@ -106,6 +106,14 @@ final class Modules {
                 if(arity<0||arity>64)throw fail(n,"function arity must be 0..64");
                 Node ref=namedFunctionReference(m,n,scope,path(n.children().get(1)),arity);if(ref==null)throw fail(n,"unknown function reference");return ref;
             }
+            if (target.tag().equals("null") || ("array.empty".equals(path(target)) && !locals.contains("array"))) {
+                if (n.children().size()!=2) throw fail(n,"typed literal requires one class name");
+                String type=path(n.children().get(1));
+                Symbol declaration=type==null?null:lookup(m,scope,type,n);
+                if (declaration==null || !declaration.node.tag().equals("class"))
+                    throw fail(n,"typed literal requires a visible class name");
+                return new Node(target.tag().equals("null")?"typednull":"emptyobjects",declaration.internal,n.at(),List.of());
+            }
             if((target.tag().equals("name")&&locals.contains(target.value()))||(!target.tag().equals("name")&&!target.tag().equals("member"))){
                 return new Node("valuecall","",n.at(),n.children().stream().map(c->rewrite(m,c,scope,locals,top)).toList());
             }
@@ -120,14 +128,6 @@ final class Modules {
                 List<Node> c=new ArrayList<>();c.add(rewrite(m,target.children().get(0),scope,locals,top));
                 for(int i=1;i<n.children().size();i++)c.add(rewrite(m,n.children().get(i),scope,locals,top));
                 return new Node("methodcall",target.value(),n.at(),c);
-            }
-            if ("array.empty".equals(path(target))) {
-                if (n.children().size()!=2) throw fail(n,"array.empty requires one class name");
-                String type=path(n.children().get(1));
-                Symbol declaration=type==null?null:lookup(m,scope,type,n);
-                if (declaration==null || !declaration.node.tag().equals("class"))
-                    throw fail(n,"array.empty requires a visible class name");
-                return new Node("emptyobjects",declaration.internal,n.at(),List.of());
             }
             String p=path(target);Symbol x=p==null?null:lookup(m,scope,p+"/"+(n.children().size()-1),n);
             List<Node> c=new ArrayList<>();c.add(x==null?target:name(target,x.internal));

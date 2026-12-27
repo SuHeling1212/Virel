@@ -1,0 +1,24 @@
+class Node {
+    next = null(Node)
+    value = 0
+}
+func find(a,ok) {
+    if ok { return a }
+    return null
+}
+head=new Node()
+io.println(head)
+io.println(head.next.exists())
+io.println(type(head.next))
+io.println(null==head.next)
+head.next=new Node()
+head.next.value=12
+io.println(find(head,true).next.value)
+io.println(find(head,false))
+io.println([null,head.next])
+alias=head.next
+head.next=null
+io.println(alias.exists())
+alias.destroy()
+io.println(alias==null)
+io.println(alias.exists())

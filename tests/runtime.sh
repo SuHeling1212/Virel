@@ -106,3 +106,4 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/tree.sh
 ./tests/arguments.sh
 ./tests/scalar.sh
+./tests/nullable.sh

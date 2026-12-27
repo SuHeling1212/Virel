@@ -233,3 +233,7 @@ UART 对象的 `readable()` 返回 boolean。它读取一次 PL011 状态寄存�
 O3 先按原程序执行完整的语义检查与代码生成，再在剩余预算内尝试顶层直线代码优化。传播确定的非负紧凑整数加减乘结果，删除被覆盖或结尾无用的已证明赋值。仅对参数及返回运算均可确定的单 return 直接函数做调用求值。对于立即读取字段的新对象，限定无基类、无构造器、所有字段均为紧凑数字字面量时，允许省去分配。优化可能改变资源耗尽时机。未知语句和控制流边界清空传播信息。预算不足或候选产物不更小时保留原产物。当前可能额外生成一次代码，未实现全局 SSA、一般逃逸分析或增量编译。
 
 参考 [HotSpot C2 逃逸分析](https://cr.openjdk.org/~cslucas/escape-analysis/EscapeAnalysis.html)、[LLVM 优化 passes](https://llvm.org/docs/Passes.html) 和 [GCC 优化选项](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)。这些编译器不参与目标代码生成。
+
+### 空对象引用
+
+用 `next=null(Node)` 声明初始为空的类引用，类名按模块可见性解析，不运行构造函数。已确定类类型的变量或字段可赋 `null`。单独的 `x=null` 只推导为空值类型，需要再绑定实例时应指定类名。数值、布尔值和硬件能力不接受空值。函数可在不同分支返回实例或空值。类引用为空时，打印和 type 得到 null，exists() 为 false，字段访问、方法调用和 destroy() 触发空引用错误。销毁后的旧引用仍保留身份，与 null 不相等。

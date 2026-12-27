@@ -65,7 +65,7 @@ final class RuntimeArm64 {
     }
     static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, GE=10, LT=11, GT=12, LE=13;
     static final class Ty {
-        static final Ty INT=new Ty("INT",null),BOOL=new Ty("BOOL",null),ARRAY=new Ty("ARRAY",null,INT),STRING=new Ty("STRING",null),MEMORY=new Ty("MemoryRegion",null),UART=new Ty("UART",null),REGISTER=new Ty("HardwareRegister",null),VOID=new Ty("VOID",null),UNKNOWN=new Ty("UNKNOWN",null);
+        static final Ty NULL=new Ty("null",null),INT=new Ty("INT",null),BOOL=new Ty("BOOL",null),ARRAY=new Ty("ARRAY",null,INT),STRING=new Ty("STRING",null),MEMORY=new Ty("MemoryRegion",null),UART=new Ty("UART",null),REGISTER=new Ty("HardwareRegister",null),VOID=new Ty("VOID",null),UNKNOWN=new Ty("UNKNOWN",null);
         final String label;final Klass klass;final Ty element,mapValue;final String functionKey;
         Ty(String l,Klass k){this(l,k,null);}
         Ty(String l,Klass k,Ty e){this(l,k,e,null);}
@@ -92,7 +92,7 @@ final class RuntimeArm64 {
     Ty elementType(Ty seq,Node n){if(seq==Ty.UNKNOWN)return Ty.UNKNOWN;if(seq==Ty.STRING||seq.mapValue!=null)return Ty.STRING;if(seq.element==null)throw error(n,"expected ARRAY or STRING, found "+seq);return seq.element;}
     Ty arrayElement(Ty first,Ty next,Node n){
         if(first==null)return next;if(first==Ty.UNKNOWN||next==Ty.UNKNOWN)return Ty.UNKNOWN;
-        require(next,first,n);return first;
+        if(first==Ty.NULL && next.klass!=null)return next;require(next,first,n);return first;
     }
     String equalLabel(Ty t){if(t.mapValue!=null)return mapEqLabels.computeIfAbsent(t,k->fresh("map_eq"));return t.element==null||t.element==Ty.BOOL||t.element.functionKey!=null||capability(t.element)||t.element.klass!=null?"array_equal":arrayEqLabels.computeIfAbsent(t,k->fresh("typed_eq"));}
     String arrayPrintLabel(Ty t){if(t.mapValue!=null)return mapPrintLabels.computeIfAbsent(t,k->fresh("map_print"));return t==Ty.ARRAY?"print_object_array":arrayPrintLabels.computeIfAbsent(t,k->fresh("typed_print"));}
@@ -168,7 +168,7 @@ final class RuntimeArm64 {
     void epilogue(){mov(31,29);addi(31,31,FRAME);ld(29,31,0);ld(30,31,8);addi(31,31,16);emit(0xd65f03c0);}
     Diagnostic error(Node n,String msg){return new Diagnostic(n.at(),msg);}
     boolean subtype(Klass child,Klass parent){for(Klass k=child;k!=null;k=k.base)if(k==parent)return true;return false;}
-    boolean assignable(Ty got,Ty expected){return got==expected||(got.klass!=null&&expected.klass!=null&&subtype(got.klass,expected.klass));}
+    boolean assignable(Ty got,Ty expected){return got==expected||(got==Ty.NULL&&expected.klass!=null)||(got.klass!=null&&expected.klass!=null&&subtype(got.klass,expected.klass));}
     void require(Ty got,Ty expected,Node n){if(!assignable(got,expected))throw error(n,"expected "+expected+", found "+got);}
     void requireValue(Ty t,Node n){if(t==Ty.VOID||t==Ty.UNKNOWN)throw error(n,"expression does not produce a resolved value");}
     int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=slots.size()*8;slots.put(name,next);return next;}
@@ -190,6 +190,7 @@ final class RuntimeArm64 {
         case "boolean" -> value(Boolean.valueOf(n.value()),n);
         case "string" -> value(n.value(),n);
         case "name" -> consts.containsKey(n.value())?value(consts.get(n.value()),n):load(n.value(),n);
+        case "null","typednull" -> {imm(0,0);yield n.tag().equals("null")?Ty.NULL:namedClass(n).type;}
         case "emptyobjects" -> {
             Ty type=arrayOf(namedClass(n).type,n);
             imm(0,0);call("alloc_array");yield type;
@@ -219,7 +220,7 @@ final class RuntimeArm64 {
         if(m==null)throw error(n,"unknown method "+k.name+"."+name+"/"+arity);
         if(!m.exported&&caller!=m.function.owner)throw error(n,"private method "+m.function.owner.name+"."+name);return m;
     }
-    void alive(int reg){ld(17,reg,0);zeroCmp(17);bc(EQ,"object_trap");}
+    void alive(int reg){zeroCmp(reg);bc(EQ,"null_trap");ld(17,reg,0);zeroCmp(17);bc(EQ,"object_trap");}
     Klass superBase(Klass caller,Node n){if(caller==null||caller.base==null)throw error(n,"super requires a derived class method");return caller.base;}
     Klass fieldClass(Node n,Klass receiver,Klass caller){return n.tag().equals("supermember")?superBase(caller,n):receiver;}
     Ty member(Node n){Klass k=klass(expr(n.children().get(0)),n);Field f=field(fieldClass(n,k,currentClass),n.value(),currentClass,n);alive(0);ld(0,0,f.offset);return f.type;}
@@ -269,6 +270,7 @@ final class RuntimeArm64 {
     }
     void dispatchType(Klass k,Node n){
         String done=fresh("type_end");List<Klass> candidates=descendants(k);List<String> cases=new ArrayList<>();
+        String present=fresh("present");zeroCmp(0);bc(NE,present);stringLiteral("null",n);branch(done);label(present);
         ld(16,0,8);for(Klass c:candidates){String l=fresh("type_case");cases.add(l);imm(17,c.id);cmp(16,17);bc(EQ,l);}
         branch("object_trap");
         for(int i=0;i<cases.size();i++){label(cases.get(i));stringLiteral(candidates.get(i).name,n);branch(done);}label(done);
@@ -278,8 +280,8 @@ final class RuntimeArm64 {
         if(Set.of("destroy","exists","type").contains(n.value())){
             if(count!=0)throw error(n,"object lifecycle method takes no arguments");
             switch(n.value()){
-                case "destroy"->{imm(1,0);st(1,0,0);return Ty.VOID;}
-                case "exists"->{ld(0,0,0);zeroCmp(0);cset(0,NE);return Ty.BOOL;}
+                case "destroy"->{zeroCmp(0);bc(EQ,"null_trap");imm(1,0);st(1,0,0);return Ty.VOID;}
+                case "exists"->{String done=fresh("exists_done");zeroCmp(0);bc(EQ,done);ld(0,0,0);zeroCmp(0);cset(0,NE);label(done);return Ty.BOOL;}
                 default->{dispatchType(k,n);return Ty.STRING;}
             }
         }
@@ -381,6 +383,8 @@ final class RuntimeArm64 {
         }return result;
     }
     Ty defaultFieldType(Node n){
+        if(n.tag().equals("null"))return Ty.NULL;
+        if(n.tag().equals("typednull"))return namedClass(n).type;
         if(n.tag().equals("emptyobjects"))return arrayOf(namedClass(n).type,n);
         if(n.tag().equals("funcref"))return functionType(n.value(),n);
         if(n.tag().equals("call")){String name=a.path(n.children().get(0));if(name.equals("Memory.allocate"))return Ty.MEMORY;if(name.equals("device.get")||name.equals("hardware.register")){capArity(n,name,n.children().size()-1);deviceId(n,name);return name.equals("device.get")?Ty.UART:Ty.REGISTER;}}
@@ -450,6 +454,7 @@ final class RuntimeArm64 {
         for(Klass d:deps)checkDefaultCycles(d,active,done);active.remove(k);done.add(k);
     }
     Node foldField(Node n){
+        if(n.tag().equals("null")||n.tag().equals("typednull"))return n;
         if(n.tag().equals("funcref")||n.tag().equals("emptyobjects"))return n;
         if(n.tag().equals("call")&&Set.of("Memory.allocate","device.get","hardware.register").contains(a.path(n.children().get(0)))){
             List<Node> children=new ArrayList<>();children.add(n.children().get(0));for(int i=1;i<n.children().size();i++)children.add(foldField(n.children().get(i)));return new Node("call","",n.at(),children);
@@ -550,7 +555,7 @@ final class RuntimeArm64 {
         push(0);Ty r=expr(n.children().get(1));pop(1);return bop(op,l,r,n);
     }
     Ty bop(String op,Ty l,Ty r,Node n){
-        if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);if((l.functionKey==null||r.functionKey==null)&&(l.klass==null||r.klass==null||!assignable(l,r)))require(r,l,n);if(l==Ty.INT){call("num_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}if(l.element!=null||l.mapValue!=null||l==Ty.STRING){call(equalLabel(l));if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
+        if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);if(l==Ty.NULL&&r.klass!=null){cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}if((l.functionKey==null||r.functionKey==null)&&(l.klass==null||r.klass==null||!assignable(l,r)))require(r,l,n);if(l==Ty.INT){call("num_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}if(l.element!=null||l.mapValue!=null||l==Ty.STRING){call(equalLabel(l));if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
         if(op.equals("+")&&(l==Ty.STRING||r==Ty.STRING)){
             if(r!=Ty.STRING){push(1);toStringValue(r,n);pop(1);}
             if(l!=Ty.STRING){push(0);mov(0,1);toStringValue(l,n);mov(1,0);pop(0);}
@@ -752,6 +757,7 @@ final class RuntimeArm64 {
     }
     Ty merge(Ty l,Ty r,Node n,String what){
         if(l==null||l==Ty.UNKNOWN)return r;if(r==null||r==Ty.UNKNOWN)return l;
+        if(l==Ty.NULL&&r.klass!=null)return r;if(r==Ty.NULL&&l.klass!=null)return l;
         if(l!=r)throw error(n,"inconsistent "+what+": "+l+" vs "+r);return l;
     }
     Ty mapCallType(String name,List<Ty> args,Node n){
@@ -777,6 +783,8 @@ final class RuntimeArm64 {
                 case "boolean"->Ty.BOOL;
                 case "string"->Ty.STRING;
                 case "name"->consts.containsKey(n.value())?constant(consts.get(n.value()),n):vars.getOrDefault(n.value(),Ty.UNKNOWN);
+                case "null"->Ty.NULL;
+                case "typednull"->namedClass(n).type;
                 case "emptyobjects"->arrayOf(namedClass(n).type,n);
                 case "funcref"->functionType(n.value(),n);
                 case "valuecall"->{Ty fn=expression(n.children().get(0));List<Ty> args=new ArrayList<>();for(int i=1;i<n.children().size();i++)args.add(expression(n.children().get(i)));if(fn==Ty.UNKNOWN||args.contains(Ty.UNKNOWN))yield Ty.UNKNOWN;String key=functionTarget(fn,args.size(),n);if(args.contains(Ty.VOID))throw error(n,"void argument to function value");Unit u=specialize(key,args,n);u.users.add(owner);yield u.result;}
@@ -885,7 +893,7 @@ final class RuntimeArm64 {
             else if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
             for(int i=1;i<n.children().size();i++)shapeCheck(n.children().get(i));return;
         }
-        if(!Set.of("block","assign","expression","if","while","for","foreach","return","break","continue","empty","number","boolean","string","name","array","map","entry","index","unary","postfix","binary","member","methodcall","new","supermember","supermethod","supercall","funcref","emptyobjects","valuecall").contains(n.tag()))
+        if(!Set.of("block","assign","expression","if","while","for","foreach","return","break","continue","empty","number","boolean","string","name","array","map","entry","index","unary","postfix","binary","member","methodcall","new","supermember","supermethod","supercall","funcref","emptyobjects","typednull","null","valuecall").contains(n.tag()))
             throw error(n,"native node not implemented: "+n.tag());
         for(Node c:n.children())shapeCheck(c);
     }
@@ -902,6 +910,7 @@ final class RuntimeArm64 {
     Optional<Object> staticValue(Node n){try{return Optional.of(a.evaluate(n));}catch(Diagnostic ignored){return Optional.empty();}}
     void text(String s){for(byte b:s.getBytes(StandardCharsets.UTF_8)){imm(0,b&255);call("putc");}}
     void printValue(Ty t,Node n){
+        if(t==Ty.NULL){text("null");return;}
         requireValue(t,n);
         if(t==Ty.INT)call("printnum");else if(t==Ty.ARRAY)call("printarray");else if(t.element!=null||t.mapValue!=null){imm(1,8);imm(2,0);call(arrayPrintLabel(t));}else if(t==Ty.STRING)call("printstring");
         else if(t==Ty.MEMORY)call("print_region");
@@ -912,9 +921,10 @@ final class RuntimeArm64 {
     }
     void print(Node n){Optional<Object> v=staticValue(n);if(v.isPresent()){text(v.get().toString());return;}printValue(expr(n),n);}
     void objectRuntime(){
+        label("print_null");push(30);text("null");pop(30);emit(0xd65f03c0);
         // Bounded, side-effect-free representation. Method bodies are never invoked.
         for(Klass k:classes.values()){
-            label(k.printLabel);ld(16,0,8);
+            label(k.printLabel);zeroCmp(0);bc(EQ,"print_null");ld(16,0,8);
             for(Klass c:descendants(k)){imm(17,c.id);cmp(16,17);bc(EQ,c.printBody);}
             branch("object_trap");
         }
@@ -945,6 +955,7 @@ final class RuntimeArm64 {
         label("quoted_escape");text("\\");mov(0,21);call("putcp");branch("quoted_loop");
         label("quoted_control");text("\\u00");imm(1,16);udiv(2,21,1);addi(0,2,'0');call("putc");imm(1,16);udiv(2,21,1);msub(0,2,1,21);imm(1,10);cmp(0,1);bc(LO,"quoted_hex_digit");addi(0,0,'a'-10);branch("quoted_hex_out");label("quoted_hex_digit");addi(0,0,'0');label("quoted_hex_out");call("putc");branch("quoted_loop");
         label("quoted_limit");text("...");label("quoted_done");text("\"");pop(22);pop(21);pop(20);pop(19);pop(30);emit(0xd65f03c0);
+        label("null_trap");text("Virel trap: null object reference\r\n");branch("halt");
         label("object_trap");text("Virel trap: destroyed object reference\r\n");branch("halt");
     }
     void callStatement(Node n){String name=a.path(n.children().get(0));if(name.equals("io.print")||name.equals("io.println")){if(n.children().size()!=2)throw error(n,"expected one argument");print(n.children().get(1));if(name.equals("io.println"))text("\r\n");return;}if(name.equals("hardware.halt")){if(n.children().size()!=1)throw error(n,"halt takes no arguments");branch("halt");return;}expr(n);}

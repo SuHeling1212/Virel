@@ -171,3 +171,6 @@ python3 tests/shell_qemu.py "$TMP/shell.elf"
 check arm64-virt-runtime examples/tree/kernel.vir 'Tree { root: Node { value: 1, children: [Node { value: 7, children: [], func add }, Node { value: 7, children: [], func add }], func add } }\ntrue\nNode { value: 7, children: [Node { value: 1, children: [<cycle>, <cycle>], func add }], func add }\ntrue' 4096
 check arm64-virt-runtime examples/arguments/kernel.vir '66\n55\n27' 4096
 check arm64-virt-runtime examples/scalar/kernel.vir '50\n2' 4096 3
+check arm64-virt-runtime examples/nullable/kernel.vir 'Node { next: null, value: 0 }\nfalse\nnull\ntrue\n12\nnull\n[null, Node { next: null, value: 12 }]\ntrue\nfalse\nfalse' 4096
+echo 'class C { x=1 }; n=null(C); io.println(n.x)' > "$TMP/null.vir"
+check arm64-virt-runtime "$TMP/null.vir" 'Virel trap: null object reference'

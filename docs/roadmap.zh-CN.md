@@ -53,3 +53,4 @@
 - 对象组合支持 array.empty(类名)。examples/tree/kernel.vir 验证共享节点、回边、循环打印与容器销毁。4 KiB 堆、跨模块类型、GC 压力、六项拒绝测试和 MMU 开关两种 QEMU 启动通过。
 - 扩展 ARM64 栈参数传递，覆盖 9 参数递归、11 参数函数值、派生构造与 super、64 参数有副作用表达式及 65 参数拒绝。
 - P4c 新增 ScalarPass，O3 直线常量传播、删除无用赋值、有限纯函数求值和临时对象字段替换。examples/scalar/kernel.vir 在 MMU 关闭时 O2 为 40896 字节，O3 为 40480 字节，输出相同。
+- P3q 支持 null、null(类名)、可空递归字段、空值比较及打印。tests/nullable.sh 覆盖五种非法访问和七项编译拒绝，examples/nullable 演示断链与销毁的区别。
