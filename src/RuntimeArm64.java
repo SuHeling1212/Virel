@@ -1396,18 +1396,21 @@ final class RuntimeArm64 {
         add(4,28,26);imm(5,heapEnd);cmp(4,5);bc(HI,"memory_trap");
         mov(0,28);mov(28,4);st(26,0,0);branch("alloc_slow_init");
         label("alloc_reuse");ld(3,0,0);sub(4,3,26);imm(5,24);cmp(4,5);bc(LO,"alloc_slow_init");
-        add(5,0,26);st(4,5,0);st(31,5,8);st(26,0,0);
+        add(5,0,26);st(4,5,0);st(31,5,8);st(26,0,0);st(7,5,16);st(5,6,0);
         label("alloc_slow_init");imm(3,1);st(3,0,8);st(27,0,16);ld(4,0,0);add(4,0,4);addi(0,0,16);addi(3,0,8);
         label("alloc_slow_zero");cmp(3,4);bc(HS,"alloc_slow_done");st(31,3,0);addi(3,3,8);branch("alloc_slow_zero");
         label("alloc_slow_done");st(0,31,0);
         for(int r=0;r<31;r++)if(r!=28)ld(r,31,r*8);
         addi(31,31,256);emit(0xd65f03c0);
 
-        // First-fit freed blocks, with x26 request size. No exposed free operation.
-        label("find_free");imm(0,HEAP_START);
-        label("find_loop");cmp(0,28);bc(HS,"find_none");ld(3,0,0);ld(4,0,8);zeroCmp(4);bc(NE,"find_next");cmp(3,26);bc(HS,"find_done");
-        label("find_next");add(0,0,3);branch("find_loop");
-        label("find_none");imm(0,0);label("find_done");emit(0xd65f03c0);
+        // A free block's first payload word is its link. x6 points at the
+        // incoming link, so a split replaces the node without another walk.
+        label("find_free");imm(6,bitmapEnd);
+        label("find_loop");ld(0,6,0);zeroCmp(0);bc(EQ,"find_done");
+        ld(3,0,0);cmp(3,26);bc(HS,"find_take");
+        addi(6,0,16);branch("find_loop");
+        label("find_take");ld(7,0,16);st(7,6,0);
+        label("find_done");emit(0xd65f03c0);
 
         // Conservative non-moving collector. Start bitmap is rebuilt from the
         // trusted block chain. An arbitrary integer resembling an interior pointer
@@ -1424,13 +1427,16 @@ final class RuntimeArm64 {
         label("gc_work");imm(3,MARK_START);cmp(25,3);bc(EQ,"gc_sweep_start");subi(25,25,8);ld(19,25,0);subi(20,19,16);ld(21,20,0);add(20,20,21);
         label("gc_payload");cmp(19,20);bc(HS,"gc_work");ld(0,19,0);call("mark_pointer");addi(19,19,8);branch("gc_payload");
 
-        label("gc_sweep_start");imm(19,HEAP_START);imm(22,0);
+        label("gc_sweep_start");imm(19,HEAP_START);imm(22,0);imm(23,bitmapEnd);
+        // Publish each coalesced run only when followed by a live block.
+        // A trailing run instead goes back to the bump allocator.
         label("gc_sweep_loop");cmp(19,28);bc(HS,"gc_trim");ld(20,19,0);add(21,19,20);ld(3,19,8);imm(4,2);cmp(3,4);bc(NE,"gc_free_block");
-        imm(3,1);st(3,19,8);imm(22,0);branch("gc_sweep_next");
+        imm(3,1);st(3,19,8);zeroCmp(22);bc(EQ,"gc_sweep_next");
+        st(22,23,0);addi(23,22,16);imm(22,0);branch("gc_sweep_next");
         label("gc_free_block");st(31,19,8);zeroCmp(22);bc(EQ,"gc_first_free");ld(3,22,0);add(3,3,20);st(3,22,0);branch("gc_sweep_next");
         label("gc_first_free");mov(22,19);
         label("gc_sweep_next");mov(19,21);branch("gc_sweep_loop");
-        label("gc_trim");zeroCmp(22);bc(EQ,"gc_done");mov(28,22);
+        label("gc_trim");st(31,23,0);zeroCmp(22);bc(EQ,"gc_done");mov(28,22);
         label("gc_done");pop(30);emit(0xd65f03c0);
 
         label("mark_pointer");imm(1,HEAP_START+16);cmp(0,1);bc(LO,"mark_done");cmp(0,28);bc(HS,"mark_done");
@@ -2229,7 +2235,7 @@ final class RuntimeArm64 {
         for(Function f:functions.values())shapeCheck(f.node.children().get(f.node.children().size()-1));
         infer(program);
         if(mmuEnabled)mmuVectors();
-        imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);if(!user&&!worker)VirtBoard.console(a);
+        imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);imm(3,bitmapEnd);st(31,3,0);if(!user&&!worker)VirtBoard.console(a);
         if(timer()&&!mmuEnabled)throw error(program,"timer requires --mmu on");
         if(mmuEnabled){call("mmu_enable");if(neon)new NeonLoop(this).enable();mmuProbe();if(timer())call("irq_init");}
         reset(null);prologue();for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(!Set.of("func","const","class").contains(n.tag()))statement(n);}finishFrame();branch("halt");for(Unit u:units.values())function(u);runtime();if(nativeObject!=null)nativeObject.emit(this);resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
