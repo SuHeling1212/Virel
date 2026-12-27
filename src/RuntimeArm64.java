@@ -157,7 +157,7 @@ final class RuntimeArm64 {
     static final Map<String,Integer> CORE_BUILTINS=Map.ofEntries(
         Map.entry("number",1),Map.entry("boolean",1),Map.entry("type",1),Map.entry("is",2),Map.entry("assert",1),
         Map.entry("math.abs",1),Map.entry("math.min",2),Map.entry("math.max",2),Map.entry("math.floor",1),Map.entry("math.ceil",1),Map.entry("math.round",1),Map.entry("math.pow",2),Map.entry("math.gcd",2),Map.entry("math.lcm",2),Map.entry("math.sum",1),Map.entry("math.sqrt",1));
-    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.waitDevice","Timer.arm","Timer.interrupts","CPU.level","CPU.id","Pages.allocate","Pages.free","Pages.map","Pages.unmap","CPU.create","CPU.resume","CPU.release","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value","CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB","Shared.load","Shared.store","Shared.fetchAdd","Shared.fence");
+    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.waitDevice","Timer.arm","Timer.interrupts","CPU.level","CPU.id","IRQ.wait","IRQ.signal","Pages.allocate","Pages.free","Pages.map","Pages.unmap","CPU.create","CPU.resume","CPU.release","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value","CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB","Shared.load","Shared.store","Shared.fetchAdd","Shared.fence");
     static boolean capability(Ty t){return t==Ty.MEMORY||t==Ty.UART||t==Ty.REGISTER;}
     record Fix(int index,String label,int bits){}
     record Function(Node node,List<Node> params,Klass owner,boolean constructor){}
@@ -394,6 +394,11 @@ final class RuntimeArm64 {
         if(m==null)return Ty.VOID;Unit u=methodUnit(m,args,n);call(u.label);finishCall(cleanup);return u.result;
     }
     void capArity(Node n,String name,int count){
+        if(name.startsWith("IRQ.")){
+            if(!timer()||!mmuEnabled||!hardware.contains("spi")||count!=(name.equals("IRQ.wait")?2:1))
+                throw error(n,"IRQ requires timer,spi, MMU and correct arity");
+            return;
+        }
         if(name.startsWith("Pages.")){
             if(tasks==null||count!=Pages.arity(name))throw error(n,"page operation requires tasks and correct arity");
             return;
@@ -442,6 +447,10 @@ final class RuntimeArm64 {
     }
     Ty capCallType(Node n,String name,List<Ty> args){
         capArity(n,name,args.size());
+        if(name.startsWith("IRQ.")){
+            for(Ty t:args)checkKnown(t,Ty.INT,n);
+            return args.size()==1?Ty.VOID:Ty.INT;
+        }
         if(name.startsWith("Pages.")){
             for(Ty t:args)checkKnown(t,Ty.INT,n);
             return args.isEmpty()?Ty.INT:Ty.BOOL;
@@ -471,6 +480,7 @@ final class RuntimeArm64 {
             case "Memory.allocate"->{if(count==1)imm(1,17);call("region_alloc");}
             case "Memory.sizeOf"->call("region_size");
             case "Memory.pageSize"->numberLiteral(4096);
+            case "IRQ.wait","IRQ.signal"->new TimerIRQ(this).spi(name);
             case "Timer.waitDevice"->{call("device_wait");call("num_encode");}
             case "Timer.wait"->call("irq_wait");
             case "Timer.arm"->call("irq_arm");

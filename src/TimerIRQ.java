@@ -63,6 +63,25 @@ final class TimerIRQ {
     }
 
     // Single-core GICv3. Poll IAR with IRQ masked so no EL1 handler races us.
+    // GICD word 1. Register one source only during a bounded wait.
+    void spi(String operation){
+        boolean wait=operation.equals("IRQ.wait");
+        if(wait)a.push(1);
+        a.call("cap_u64");a.subi(0,0,32);a.imm(1,31);a.cmp(0,1);a.bc(RuntimeArm64.HI,"trap");
+        a.imm(1,1);a.lslv(4,1,0);
+        if(!wait){
+            a.imm(0,DIST);a.a.store32(4,0,0x204);a.emit(0xd5033f9f);return;
+        }
+        a.pop(0);a.push(4);a.call("irq_program");a.pop(4);
+        a.imm(0,DIST);a.a.store32(4,0,0x84);
+        for(int offset=0x420;offset<0x440;offset+=4)write(offset,0x80808080);
+        a.a.store32(4,0,0x104);
+        String sleep=a.fresh("spi");a.label(sleep);a.emit(0xd5033f9f);a.emit(0xd503207f);
+        a.emit(0xd538cc02);a.imm(1,1020);a.cmp(2,1);a.bc(RuntimeArm64.HS,sleep);
+        a.emit(0xd51be33f);a.emit(0xd5033fdf);
+        a.a.store32(4,0,0x184);a.emit(0xd5033f9f);a.emit(0xd518cc22);a.emit(0xd5033fdf);
+        a.mov(0,2);a.call("num_encode");
+    }
     void deviceWait(){
         a.label("device_wait");a.push(30);a.call("irq_program");
         a.imm(0,DIST);write(0x84,2);write(0x420,0x80808080);write(0x104,2);

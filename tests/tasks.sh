@@ -109,3 +109,7 @@ io.println(CPU.resume(b,10000000))
 VIR
 build "$t/pg.vir" "$t/p.vir" "$d/b.vir"
 run_image "$t/main" 'true\ntrue\nfalse\n48\n55\ntrue\ntrue\nfalse\n3'
+echo 'IRQ.signal(42); io.println(IRQ.wait(42,6250000)); io.println(IRQ.wait(63,62500)); IRQ.signal(63); io.println(IRQ.wait(63,6250000))' >"$t/spi.vir"
+./virelc --target arm64-virt-runtime "$t/spi.vir" -o "$t/spi" --mmu on --allow-hardware timer,spi
+run_image "$t/spi" '42\n27\n63'
+if build "$t/spi.vir" "$d/a.vir" "$d/b.vir"; then exit 1; fi
