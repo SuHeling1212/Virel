@@ -54,3 +54,5 @@ jobs:
         run: python3 tests/optimizer.py
       - name: Check LLVM control flow, pure calls and fallback
         run: python3 tests/llvm_regions.py
+      - name: Application differential matrix
+        run: python3 tests/app_matrix.py

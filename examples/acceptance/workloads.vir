@@ -1,0 +1,153 @@
+// Numeric JSON subset. Recursively reduce arrays to the sum of their leaves.
+class Cursor {
+    text=""
+    pos=0
+    init(s) { this.text=s }
+    func peek() {
+        while this.pos<#this.text and this.text[this.pos]==" " { this.pos++ }
+        if this.pos==#this.text { return "" }
+        return this.text[this.pos]
+    }
+    func integer() {
+        sign=1
+        if this.peek()=="-" { sign=-1; this.pos++ }
+        start=this.pos
+        while this.pos<#this.text {
+            d=string.codePointAt(this.text,this.pos)
+            if d<48 or d>57 { break }
+            this.pos++
+        }
+        if start==this.pos { throw "integer" }
+        if this.pos-start>1 and this.text[start]=="0" { throw "zero" }
+        return sign*number(string.slice(this.text,start,this.pos))
+    }
+    func json() {
+        if this.peek()!="[" { return this.integer() }
+        this.pos++
+        sum=0
+        if this.peek()!="]" {
+            while true {
+                sum+=this.json()
+                if this.peek()!="," { break }
+                this.pos++
+            }
+        }
+        if this.peek()!="]" { throw "array" }
+        this.pos++
+        return sum
+    }
+    func atom() {
+        if this.peek()!="(" { return this.integer() }
+        this.pos++
+        x=this.expr()
+        if this.peek()!=")" { throw "paren" }
+        this.pos++
+        return x
+    }
+    func product() {
+        x=this.atom()
+        while true {
+            op=this.peek()
+            if op!="*" and op!="/" { break }
+            this.pos++
+            y=this.atom()
+            if op=="*" { x=x*y } else { x=x/y }
+        }
+        return x
+    }
+    func expr() {
+        x=this.product()
+        while true {
+            op=this.peek()
+            if op!="+" and op!="-" { break }
+            this.pos++
+            y=this.product()
+            if op=="+" { x=x+y } else { x=x-y }
+        }
+        return x
+    }
+}
+func parse(s) {
+    c=new Cursor(s)
+    try {
+        result=c.json()
+        if c.peek()!="" { throw "trailing" }
+        return result
+    } catch err { return -9999 }
+}
+func calculate(s) {
+    c=new Cursor(s)
+    value=c.expr()
+    if c.peek()!="" { throw "trailing" }
+    return value
+}
+// Full match, literal scalars, dot and star.
+func match(s,p,i,j) {
+    if j==#p { return i==#s }
+    ok=i<#s and (p[j]=="." or p[j]==s[i])
+    if j+1<#p and p[j+1]=="*" {
+        return match(s,p,i,j+2) or (ok and match(s,p,i+1,j))
+    }
+    return ok and match(s,p,i+1,j+1)
+}
+func sortedHash(a) {
+    i=1
+    while i<#a {
+        key=a[i]; j=i
+        while j>0 and a[j-1]>key { a[j]=a[j-1]; j-- }
+        a[j]=key; i++
+    }
+    h=0
+    for x in a { h=h*101+x+50 }
+    return h
+}
+// Bellman-Ford on triples (source,destination,weight).
+func distance(n,e) {
+    d=array.fill(n,1000000); d[0]=0; k=1
+    while k<n {
+        j=0
+        while j<#e {
+            u=e[j]; v=e[j+1]; w=e[j+2]
+            if d[u]+w<d[v] { d[v]=d[u]+w }
+            j+=3
+        }
+        k++
+    }
+    return d[n-1]
+}
+// Undo by restoring a Map snapshot.
+func ledger(ops) {
+    db={"甲":0,"乙":0}; snapshot=db
+    for x in ops {
+        if x==0 { snapshot=db }
+        else if x==1 { db=snapshot }
+        else if x%2==0 { db["甲"]+=x }
+        else { db["乙"]+=x }
+    }
+    return db["甲"]*100000+db["乙"]
+}
+// Knight attacks excluding friendly occupancy, ignoring check.
+func knight(x,y,blocked) {
+    n=0; i=0
+    while i<64 {
+        dx=i%8-x; dy=(i-i%8)/8-y
+        if dx*dx+dy*dy==5 and blocked[i]==0 { n++ }
+        i++
+    }
+    return n
+}
+// Stack VM. Positive tokens push literals, -1 adds, -2 multiplies.
+func interpret(code) {
+    stack=array.fill(#code,0); sp=0
+    for op in code {
+        if op>0 { stack[sp]=op; sp++ }
+        else {
+            if sp<2 { throw "underflow" }
+            sp--
+            if op==-1 { stack[sp-1]+=stack[sp] }
+            else { stack[sp-1]=stack[sp-1]*stack[sp] }
+        }
+    }
+    if sp!=1 { throw "stack" }
+    return stack[0]
+}
