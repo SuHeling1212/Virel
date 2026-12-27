@@ -120,3 +120,9 @@ QEMU 10.0.13 使用 icount shift=0，读取 CNTVCT_EL0 差值。每级预热一�
 - P7r 在无外部调用的叶函数内按循环权重跨块缓存一个局部变量到 x18，栈保留 GC 根。循环 TST 快速路径。benchmark 的 O2/O3 从 62506 降至 60631 个模拟计时单位，尚非通用图着色分配。
 - P7s --worker worker.vir 配合 --task-a、timer 和 MMU，CPU.start() 通过 PSCI HVC 启动第二核心，工作程序独立栈和堆，可信 EL1，保留两份动态上下文。Shared 操作同步，完成后停驻。双核各执行一万次原子加，结果 20000。
 - P7t VirtBoard 集中定义板级地址、上下文物理布局和早期串口配置。examples/tasks/virt.vir 通过 Virel 对象管理任务和共享页，必须先 close() 再销毁包装对象。硬件后端仍专用于 QEMU virt。
+
+## 编译器验收首轮（沿用近期 P8 编号，早期系统路线中的持久化仍暂缓）
+
+- tests/scale.sh 在 128 个导入模块里调用 1024 个不同函数，O0 与 O3 输出均为 523776。镜像分别 246988 和 46316 字节。每个重载最多 512 种特化签名，总数上限 4096。tests/generics.sh 验证第 513 种特化仍被拒绝。
+- VIREL_CROSS_CC=aarch64-linux-gnu-gcc-14 python3 tests/crosscheck.py 在每个优化等级用 64 组输入检查分支、余数、循环与数值一致性。Python 提供宿主参考答案，Virel 和 GCC 编译的函数在同一个 ARM64 QEMU 镜像内运行。
+- 10000 轮整数递推的 QEMU icount 计时，O0/O1 为 257200，O2/O3 为 222825，GCC 14 -O2 为 8757。含调用及表示转换开销，GCC 使用无符号机器字，Virel 使用通用精确数值。宿主 Python 纳秒与虚拟计数器不可直接比较。没有实板性能结论。

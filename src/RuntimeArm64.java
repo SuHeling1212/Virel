@@ -1028,9 +1028,11 @@ final class RuntimeArm64 {
         int cleanup=prepareCall(count);call(u.label);finishCall(cleanup);return u.result;
     }
     void schedule(Unit u){if(queued.add(u))pending.addLast(u);}
+    final Map<String,Integer> signatureCounts=new HashMap<>();
     Unit specialize(String key,List<Ty> args,Node site){
         Signature sig=new Signature(key,args);Unit old=units.get(sig);if(old!=null)return old;
-        if(units.size()>=512)throw error(site,"specialization budget exceeded (512 concrete signatures)");
+        if(units.size()>=4096||signatureCounts.merge(key,1,Integer::sum)>512)
+            throw error(site,"specialization budget exceeded (512 per overload, 4096 total)");
         Function f=functions.get(key);if(f==null)throw error(site,"unresolved runtime function: "+key);
         Unit u=new Unit(f,args,fresh("fn"),f.node.children().get(f.node.children().size()-1));
         units.put(sig,u);schedule(u);return u;
