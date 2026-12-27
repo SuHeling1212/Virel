@@ -86,7 +86,7 @@ final class ModLoop {
         emit(loop,exit,end,limit,d,bit,l,r);
     }
     private void read(String name,int reg,Node site,String slow){
-        a.ld(reg,29,a.slot(name,site));
+        a.readLocal(reg,name);
         a.emit(0xf240001f|(reg<<5));a.bc(RuntimeArm64.EQ,slow);
         a.cmp(reg,15);a.bc(RuntimeArm64.HI,slow); // unsigned excludes negatives
         a.asr1(reg,reg);

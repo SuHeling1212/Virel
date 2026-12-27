@@ -18,6 +18,8 @@ final class RegisterLoop {
     private final Set<Integer> pinned=new HashSet<>();
     private final String slow,retry;
     private String index;
+    private long indexMax=MAX;
+    private final Map<String,Value> elements=new HashMap<>();
     private record Value(int reg,long max){}
     RegisterLoop(RuntimeArm64 backend){
         a=backend;slow=a.fresh("scalar");retry=a.fresh("resume");
@@ -38,7 +40,7 @@ final class RegisterLoop {
     }
     private Value input(String key){
         need(a.assigned.contains(key)&&a.types.get(key)==RuntimeArm64.Ty.INT&&!a.consts.containsKey(key));
-        return new Value(inputs.computeIfAbsent(key,k->pin()),MAX);
+        return new Value(inputs.computeIfAbsent(key,k->pin()),key.equals(index)?indexMax:MAX);
     }
     private int array(Node n){
         need(n.tag().equals("index")&&left(n).tag().equals("name")&&right(n).tag().equals("name")
@@ -58,14 +60,19 @@ final class RegisterLoop {
             int r=take();body.add(()->a.imm(r,c));return new Value(r,c);
         }
         if(n.tag().equals("index")){
-            int arr=array(n),r=take(),i=inputs.get(index);
+            int arr=array(n),i=inputs.get(index);
+            String name=left(n).value();
+            if(elements.containsKey(name))return elements.get(name);
+            int r=take();
             body.add(()->{a.imm(16,8);a.madd(16,i,16,arr);a.ld(r,16,8);decode(r,retry);});
-            return new Value(r,MAX);
+            Value element=new Value(r,MAX);
+            elements.put(name,element);pinned.add(r);return element;
         }
         need(n.tag().equals("binary"));
         Value x=expr(left(n));
         int l=x.reg;
         Long d=a.compactLiteral(right(n));
+        if(n.value().equals("%")&&d!=null&&d>x.max)return x;
         Value y;
         int dst;
         long max;
@@ -108,6 +115,8 @@ final class RegisterLoop {
         Node bound=right(cond);Long b=a.compactLiteral(bound);
         need(bound.tag().equals("name")||b!=null&&b<=MAX);
         Value limit=expr(bound);
+        // The unsigned entry guard and unit stride prove this for every body execution.
+        if(b!=null&&b>0)indexMax=b-1;
         for(Node n:block.children().subList(0,block.children().size()-1)){
             need(n.tag().equals("assign")&&n.value().equals("="));
             Node target=left(n);Value v=expr(right(n));
@@ -132,7 +141,7 @@ final class RegisterLoop {
         }
         String head=a.fresh("register_loop");
         a.imm(15,MAX);
-        inputs.forEach((name,r)->{a.ld(r,29,a.slots.get(name));decode(r,slow);});
+        inputs.forEach((name,r)->{a.readLocal(r,name);decode(r,slow);});
         literals.forEach((k,r)->a.imm(r,k));
         a.cmp(counter,limit.reg);a.bc(RuntimeArm64.HS,exit);
         arrays.forEach((name,r)->{

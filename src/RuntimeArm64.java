@@ -268,6 +268,7 @@ final class RuntimeArm64 {
     int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=frameBytes;frameBytes+=8;slots.put(name,next);return next;}
     void reset(String ret){expectedReturn=null;currentClass=null;slots=new LinkedHashMap<>();types=new LinkedHashMap<>();assigned=new LinkedHashSet<>();returnLabel=ret;loops.clear();}
     String hotLocal;
+    void readLocal(int reg,String name){if(name.equals(hotLocal))mov(reg,18);else ld(reg,29,slots.get(name));}
     void bind(String name,Ty t,Node n){if(name.equals("this"))throw error(n,"cannot rebind this");requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&!assignable(t,prev))throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));initOwnership(name,t);if(name.equals(hotLocal))mov(18,0);assigned.add(name);}
     // A fresh private array can be updated until a value read may publish
     // it. Keep the witness in the frame so paths, exceptions and loops agree.
@@ -282,7 +283,7 @@ final class RuntimeArm64 {
         if(flag!=null)st(31,29,flag);
         return borrow(name,n);
     }
-    Ty borrow(String name,Node n){if(!assigned.contains(name))throw error(n,"variable not definitely assigned: "+name);if(name.equals(hotLocal))mov(0,18);else ld(0,29,slot(name,n));return types.get(name);}
+    Ty borrow(String name,Node n){if(!assigned.contains(name))throw error(n,"variable not definitely assigned: "+name);readLocal(0,name);return types.get(name);}
     void numberLiteral(long x){if(x>=-(1L<<62)&&x<(1L<<62))imm(0,(x<<1)|1);else{imm(0,x);call("num_encode");}}
     void numberLiteral(BigInteger x,Node n){
         try{numberLiteral(x.longValueExact());return;}catch(ArithmeticException ignored){}
@@ -2254,6 +2255,7 @@ final class RuntimeArm64 {
         optimized=inline.optimize(optimized);
         FlowIR ir=new FlowIR(this);
         optimized=ir.optimize(optimized);
+        optimized=new LlvmPass(this).optimize(optimized);
         if(optimized==program)return checked;
         RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget,user,worker);next.tasks=tasks;
         next.neon=neon;next.nativeObject=nativeObject;next.mmuEnabled=mmuEnabled;

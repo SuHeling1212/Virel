@@ -9,12 +9,12 @@ from pathlib import Path
 def expire(*_):
     raise TimeoutError("guest UART timeout")
 
-def guest(source, heap, lines):
+def guest(source, heap, lines, level=2):
     with tempfile.TemporaryDirectory() as d:
         src, elf = Path(d)/'test.vir', Path(d)/'test.elf'
         src.write_text(source, encoding='utf8')
         sp.run(['./virelc','--target','arm64-virt-runtime',str(src),'-o',str(elf),
-                '--heap-bytes',str(heap),'--allow-hardware','counter'],check=True,stdout=sp.DEVNULL)
+                '--opt-level',str(level),'--heap-bytes',str(heap),'--allow-hardware','counter'],check=True,stdout=sp.DEVNULL)
         with sp.Popen(['qemu-system-aarch64','-machine','virt','-nodefaults','-cpu','cortex-a57',
                 '-icount','shift=0,align=off,sleep=off','-display','none','-serial','stdio',
                 '-monitor','none','-kernel',str(elf)], stdout=sp.PIPE) as p:
@@ -25,7 +25,7 @@ def guest(source, heap, lines):
                 signal.alarm(0)
                 p.kill()
 
-def differential():
+def differential(level=2):
     rng=random.Random(714)
     program=[]
     expected=[]
@@ -41,7 +41,7 @@ m={{"猫":1,"ab":2}}; n=m; m["猫"]={i}; io.println(n["猫"]); io.println(m["猫
         for b in [1,2**32-1,2**32,2**64+1]:
             program.append(f"a={a}; b={b}; io.println(a%b); io.println((a*b)/b); io.println((a*b)/(-b))")
             expected.extend([a%b,a,-a])
-    assert guest('\n'.join(program),32768,len(expected))==expected
+    assert guest('\n'.join(program),32768,len(expected),level)==expected
 
 def bench(name,n,heap,init,work,result,expected):
     source=f"""clock=hardware.register("CNTVCT_EL0")

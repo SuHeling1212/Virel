@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          sudo apt-get install -y --no-install-recommends qemu-system-arm llvm-19
           dpkg-query -W qemu-system-arm
           qemu-system-aarch64 --version
       - name: Real ARM64 boot and UART validation
@@ -43,3 +43,5 @@ jobs:
         run: VIREL_QEMU_MMU=on ./tests/qemu.sh
       - name: Differential and sustained guest ticks
         run: python3 tests/sustained.py
+      - name: Verify LLVM candidates and exact fallback
+        run: python3 tests/optimizer.py
