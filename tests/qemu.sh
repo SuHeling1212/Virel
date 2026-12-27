@@ -88,3 +88,9 @@ printf '%s\n' 'x=0.5; y=0; io.println(x/y)' > "$TMP/rational-zero.vir"
 check arm64-virt-runtime "$TMP/rational-zero.vir" 'Virel trap: integer, division or stack safety violation'
 printf '%s\n' 'io.println(1/2); io.println(0.1+0.2==0.3); io.println(1==1.0)' > "$TMP/static-rational.vir"
 check arm64-virt "$TMP/static-rational.vir" '1/2\ntrue\ntrue'
+check arm64-virt-runtime examples/numbers/bitwise.vir "$(python3 tests/bitwise_expected.py)" 16384
+expected=$(python3 tests/bitwise_cases.py "$TMP/bitwise-random.vir")
+check arm64-virt-runtime "$TMP/bitwise-random.vir" "$expected" 32768
+check arm64-virt-runtime examples/numbers/bitwise-pressure.vir '1020847100762815390390123822295304634426\n340282366920938463463374607431768211456\n-18446744073709551617' 4096
+printf '%s\n' 'io.println(~1); io.println(1<<128); io.println((-3)>>1)' > "$TMP/static-bits.vir"
+check arm64-virt "$TMP/static-bits.vir" '-2\n340282366920938463463374607431768211456\n-2'

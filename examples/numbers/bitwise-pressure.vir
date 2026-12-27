@@ -1,0 +1,13 @@
+a=1
+b=128
+a=a<<b
+i=0
+x=0
+while i<30 {
+    x=((a+i)<<33)>>32
+    x=x^a
+    i++
+}
+io.println(x)
+io.println(a)
+io.println((-a-1)>>64)

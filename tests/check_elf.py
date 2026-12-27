@@ -69,7 +69,9 @@ def trace(path):
             write(rd,arithmetic(read(rn),read(rm),bool(w&0x40000000),bool(w&0x20000000)))
         elif w&0xffe0fc00==0x8a000000: write(rd,read(rn)&read(rm)) # AND X
         elif w&0xffe0fc00==0xaa000000: write(rd,read(rn)|read(rm)) # ORR X
+        elif w&0xffe0fc00==0xca000000: write(rd,read(rn)^read(rm)) # EOR X
         elif w&0xffe0fc00==0x9ac02000: write(rd,read(rn)<<(read(rm)&63)) # LSLV X
+        elif w&0xffe0fc00==0x9ac02800: write(rd,signed(read(rn))>>(read(rm)&63)) # ASRV X
         elif w&0xffff0fe0==0x9a9f07e0: write(rd,int(not cond((w>>12)&15))) # CSET alias
         elif w&0xffe0fc00==0x9b407c00: write(rd,(signed(read(rn))*signed(read(rm)))>>64) # SMULH
         elif w&0xffe08000 in (0x9b000000,0x9b008000): # MADD/MSUB

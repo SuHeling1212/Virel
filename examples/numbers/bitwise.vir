@@ -1,0 +1,12 @@
+func test(a,b) { io.println(a&b);io.println(a|b);io.println(a^b);io.println(~a) }
+test(4294967295,65535)
+test(18446744073709551615,18446744073709551616)
+test(-18446744073709551617,18446744073709551615)
+a=1
+b=128
+x=a<<b
+io.println(x)
+io.println(x>>65)
+io.println((-x-1)>>65)
+io.println((-1)>>18446744073709551616)
+io.println(x>>18446744073709551616)

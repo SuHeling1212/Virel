@@ -167,7 +167,7 @@ public final class Virelc {
                 case "string" -> n.value;
                 case "boolean" -> Boolean.valueOf(n.value);
                 case "name" -> {if(!constants.containsKey(n.value))throw unsupported(n,"unknown compile-time constant: "+n.value);yield constants.get(n.value);}
-                case "unary" -> {Object a=evaluate(n.children.get(0));yield switch(n.value){case "+"->{parts(a,n);yield a;}case "-"->negate(a,n);case "!","not"->!bool(a,n);default->throw unsupported(n,"unsupported unary operation: "+n.value);};}
+                case "unary" -> {Object a=evaluate(n.children.get(0));yield switch(n.value){case "+"->{parts(a,n);yield a;}case "-"->negate(a,n);case "~"->bounded(integer(a,n).not(),n);case "!","not"->!bool(a,n);default->throw unsupported(n,"unsupported unary operation: "+n.value);};}
                 case "binary" -> {
                     Object a=evaluate(n.children.get(0));
                     if(n.value.equals("and")&&!bool(a,n))yield false;
@@ -183,6 +183,8 @@ public final class Virelc {
                         case "-"->exact(p.multiply(t).subtract(r.multiply(q)),q.multiply(t),n);
                         case "*"->exact(p.multiply(r),q.multiply(t),n);
                         case "/"->exact(p.multiply(t),q.multiply(r),n);
+                        case "&"->bounded(integer(a,n).and(integer(b,n)),n);case "|"->bounded(integer(a,n).or(integer(b,n)),n);case "^"->bounded(integer(a,n).xor(integer(b,n)),n);
+                        case "<<",">>"->{BigInteger v=integer(a,n),k=integer(b,n);if(k.signum()<0)throw unsupported(n,"negative shift");if(k.compareTo(BigInteger.valueOf(1000000))>0){if(n.value.equals(">>"))yield v.signum()<0?BigInteger.valueOf(-1):BigInteger.ZERO;if(v.signum()==0)yield BigInteger.ZERO;throw unsupported(n,"compile-time shift size budget exceeded");}int count=k.intValueExact();if(n.value.equals("<<")&&(long)v.bitLength()+count>1000000)throw unsupported(n,"compile-time shift size budget exceeded");yield bounded(n.value.equals("<<")?v.shiftLeft(count):v.shiftRight(count),n);}
                         case "%"->{BigInteger m=integer(a,n),k=integer(b,n);if(k.signum()==0)throw unsupported(n,"division by zero");if(m.signum()<0||k.signum()<0)throw unsupported(n,"negative remainder semantics pending");yield m.remainder(k);}
                         case "**"->{BigInteger exp=integer(b,n);if(exp.abs().compareTo(BigInteger.valueOf(4096))>0)throw unsupported(n,"compile-time power budget exceeded");int k=exp.abs().intValueExact();if((long)Math.max(p.bitLength(),q.bitLength())*k>1000000)throw unsupported(n,"compile-time power size budget exceeded");yield exp.signum()<0?exact(q.pow(k),p.pow(k),n):exact(p.pow(k),q.pow(k),n);}
                         case "<"->p.multiply(t).compareTo(r.multiply(q))<0;case ">"->p.multiply(t).compareTo(r.multiply(q))>0;case "<="->p.multiply(t).compareTo(r.multiply(q))<=0;case ">="->p.multiply(t).compareTo(r.multiply(q))>=0;
@@ -602,7 +604,7 @@ public final class Virelc {
                 mov(1,0);numberLiteral(1);bop(op.equals("++")?"+":"-",Ty.INT,Ty.INT,n);bind(x.value,Ty.INT,x);if(n.tag.equals("postfix"))pop(0);return Ty.INT;
             }
             if(op.equals("-")&&x.tag.equals("number"))return value(a.negate(a.evaluate(x),n),n);
-            Ty t=expr(x);if(op.equals("#")){if(t.element==null&&t.mapValue==null&&t!=Ty.STRING)throw error(n,"length requires collection or string");ld(0,0,0);if(t.mapValue!=null){imm(1,2);udiv(0,0,1);}call("num_encode");return Ty.INT;}switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);imm(1,1);imm(2,1);call("num_addsub");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
+            Ty t=expr(x);if(op.equals("#")){if(t.element==null&&t.mapValue==null&&t!=Ty.STRING)throw error(n,"length requires collection or string");ld(0,0,0);if(t.mapValue!=null){imm(1,2);udiv(0,0,1);}call("num_encode");return Ty.INT;}switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);imm(1,1);imm(2,1);call("num_addsub");}case "~"->{require(t,Ty.INT,n);call("num_bit_not");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
         }
         Ty binary(Node n){String op=n.value;Ty l=expr(n.children.get(0));
             if(op.equals("and")||op.equals("or")){require(l,Ty.BOOL,n);String done=fresh("short");zeroCmp(0);bc(op.equals("and")?EQ:NE,done);require(expr(n.children.get(1)),Ty.BOOL,n);label(done);return Ty.BOOL;}
@@ -621,6 +623,8 @@ public final class Virelc {
                 case "*"->{call("num_mul");return Ty.INT;}
                 case "/","%"->{imm(2,op.equals("/")?0:1);call("num_divrem");return Ty.INT;}
                 case "**"->{call("num_pow");return Ty.INT;}
+                case "&","|","^"->{imm(2,op.equals("&")?0:op.equals("|")?1:2);call("num_bitwise");return Ty.INT;}
+                case "<<",">>"->{imm(2,op.equals("<<")?0:1);call("num_shift");return Ty.INT;}
                 case "<",">","<=",">="->{call("num_compare");zeroCmp(0);cset(0,switch(op){case "<"->LT;case ">"->GT;case "<="->LE;default->GE;});return Ty.BOOL;}
                 default->throw error(n,"unsupported runtime operator: "+op);
             }
@@ -1123,7 +1127,7 @@ public final class Virelc {
             label("num_compare_same_sign");push(30);push(2);call("num_cmp_mag");pop(2);zeroCmp(2);bc(GE,"num_compare_result");sub(0,31,0);
             label("num_compare_result");pop(30);emit(0xd65f03c0);
             label("num_equal");push(30);call("num_compare");zeroCmp(0);cset(0,EQ);pop(30);emit(0xd65f03c0);
-            bigAddRuntime();bigMultiplyRuntime();bigStringRuntime();bigDivisionRuntime();bigPowerRuntime();rationalRuntime();
+            bigAddRuntime();bigMultiplyRuntime();bigStringRuntime();bigDivisionRuntime();bigPowerRuntime();rationalRuntime();bitwiseRuntime();shiftRuntime();
         }
         void saveBig(){push(30);for(int r=19;r<=27;r++)push(r);}
         void restoreBig(){for(int r=27;r>=19;r--)pop(r);pop(30);emit(0xd65f03c0);}
@@ -1271,6 +1275,62 @@ public final class Virelc {
             label("rat_power_positive");mov(1,19);mov(0,21);call("int_pow");mov(22,0);mov(1,20);mov(0,21);call("int_pow");mov(1,0);mov(0,22);call("rat_make");restoreBig();
 
             label("rat_to_string");push(30);push(19);push(20);push(21);ld(19,0,8);ld(20,0,16);mov(0,19);call("int_to_string");mov(21,0);imm(0,'/');call("string_from_cp");mov(1,21);call("string_concat");mov(21,0);mov(0,20);call("int_to_string");mov(1,21);call("string_concat");pop(21);pop(20);pop(19);pop(30);emit(0xd65f03c0);
+        }
+        void xorReg(int d,int n,int m){emit(0xca000000|(m<<16)|(n<<5)|d);}
+        void asrv(int d,int n,int m){emit(0x9ac02800|(m<<16)|(n<<5)|d);}
+        void bitwiseRuntime(){
+            label("num_bit_not");ifRat(0,"trap");imm(1,-1);imm(2,1);branch("int_addsub");
+            label("num_bitwise");ifRat(0,"trap");ifRat(1,"trap");imm(3,1);andReg(4,0,3);andReg(5,1,3);andReg(4,4,5);zeroCmp(4);bc(EQ,"num_bits_big");
+            asr1(3,1);asr1(4,0);zeroCmp(2);bc(EQ,"num_bits_small_and");imm(5,1);cmp(2,5);bc(EQ,"num_bits_small_or");xorReg(0,3,4);branch("num_encode");
+            label("num_bits_small_and");andReg(0,3,4);branch("num_encode");label("num_bits_small_or");orReg(0,3,4);branch("num_encode");
+            // Convert each limb to sign-extended two's complement, operate, then
+            // convert the fresh result back to normalized signed magnitude.
+            label("num_bits_big");saveBig();mov(19,1);mov(20,0);mov(27,2);mov(0,19);call("num_box");mov(19,0);mov(0,20);call("num_box");mov(20,0);
+            ld(21,19,0);ld(22,20,0);ld(23,19,8);ld(24,20,8);mov(26,23);cmp(23,24);bc(HS,"num_bits_len");mov(26,24);
+            label("num_bits_len");addi(26,26,1);addi(0,26,1);call("alloc_array");mov(25,0);imm(3,1);st(3,25,0);st(26,25,8);
+            imm(8,0);imm(9,1);imm(10,1);imm(12,0xffffffffL);imm(13,1L<<32);
+            label("num_bits_loop");cmp(8,26);bc(HS,"num_bits_sign");imm(14,0);imm(15,0);imm(3,8);
+            cmp(8,23);bc(HS,"num_bits_a_mag");madd(4,8,3,19);ld(14,4,16);label("num_bits_a_mag");zeroCmp(21);bc(GE,"num_bits_b_load");
+            xorReg(14,14,12);add(14,14,9);udiv(9,14,13);andReg(14,14,12);
+            label("num_bits_b_load");cmp(8,24);bc(HS,"num_bits_b_mag");madd(4,8,3,20);ld(15,4,16);label("num_bits_b_mag");zeroCmp(22);bc(GE,"num_bits_op");
+            xorReg(15,15,12);add(15,15,10);udiv(10,15,13);andReg(15,15,12);
+            label("num_bits_op");zeroCmp(27);bc(EQ,"num_bits_and");imm(4,1);cmp(27,4);bc(EQ,"num_bits_or");xorReg(6,14,15);branch("num_bits_store");
+            label("num_bits_and");andReg(6,14,15);branch("num_bits_store");label("num_bits_or");orReg(6,14,15);
+            label("num_bits_store");madd(4,8,3,25);st(6,4,16);addi(8,8,1);branch("num_bits_loop");
+            label("num_bits_sign");subi(8,26,1);imm(3,8);madd(4,8,3,25);ld(6,4,16);imm(4,1L<<31);cmp(6,4);bc(LO,"num_bits_done");
+            imm(3,-1);st(3,25,0);imm(8,0);imm(9,1);
+            label("num_bits_negate");cmp(8,26);bc(HS,"num_bits_done");imm(3,8);madd(4,8,3,25);ld(6,4,16);xorReg(6,6,12);add(6,6,9);udiv(9,6,13);andReg(6,6,12);st(6,4,16);addi(8,8,1);branch("num_bits_negate");
+            label("num_bits_done");mov(0,25);call("num_normalize");restoreBig();
+        }
+        void shiftRuntime(){
+            // x1 value, x0 count, x2=0 left / 1 arithmetic right.
+            label("num_shift");ifRat(0,"trap");ifRat(1,"trap");imm(3,1);andReg(4,0,3);zeroCmp(4);bc(EQ,"num_shift_boxed_count");asr1(3,0);zeroCmp(3);bc(MI,"trap");bc(EQ,"num_shift_same");
+            imm(4,1);cmp(1,4);bc(EQ,"num_shift_zero");andReg(5,1,4);zeroCmp(5);bc(EQ,"num_shift_big");
+            imm(4,63);cmp(3,4);bc(HS,"num_shift_compact_far");asr1(4,1);zeroCmp(2);bc(EQ,"num_shift_small_left");
+            asrv(0,4,3);branch("num_encode");
+            label("num_shift_small_left");lslv(5,4,3);asrv(6,5,3);cmp(6,4);bc(NE,"num_shift_big");mov(0,5);branch("num_encode");
+            label("num_shift_compact_far");zeroCmp(2);bc(NE,"num_shift_far");branch("num_shift_big");
+            label("num_shift_boxed_count");ld(3,0,0);zeroCmp(3);bc(MI,"trap");imm(4,1);cmp(1,4);bc(EQ,"num_shift_zero");zeroCmp(2);bc(EQ,"memory_trap");branch("num_shift_far");
+            label("num_shift_same");mov(0,1);emit(0xd65f03c0);label("num_shift_zero");imm(0,1);emit(0xd65f03c0);
+            label("num_shift_far");imm(3,1);andReg(4,1,3);zeroCmp(4);bc(EQ,"num_shift_far_box");zeroCmp(1);bc(GE,"num_shift_zero");imm(0,-1);emit(0xd65f03c0);
+            label("num_shift_far_box");ld(3,1,0);zeroCmp(3);bc(GE,"num_shift_zero");imm(0,-1);emit(0xd65f03c0);
+
+            label("num_shift_big");asr1(0,0);saveBig();mov(19,1);mov(20,0);mov(21,2);mov(0,19);call("num_box");mov(19,0);ld(22,19,0);ld(23,19,8);
+            imm(3,32);udiv(24,20,3);msub(25,24,3,20);zeroCmp(21);bc(NE,"num_shift_right_big");
+            imm(3,((heapEnd-HEAP_START)/8)*32);cmp(20,3);bc(HI,"memory_trap");add(27,23,24);addi(27,27,1);addi(0,27,1);call("alloc_array");mov(26,0);st(22,26,0);st(27,26,8);imm(8,0);imm(9,0);imm(10,0xffffffffL);imm(11,1L<<32);
+            label("num_shift_left_loop");cmp(8,23);bc(HS,"num_shift_left_carry");imm(3,8);madd(4,8,3,19);ld(5,4,16);lslv(5,5,25);andReg(6,5,10);orReg(6,6,9);udiv(9,5,11);add(4,8,24);madd(4,4,3,26);st(6,4,16);addi(8,8,1);branch("num_shift_left_loop");
+            label("num_shift_left_carry");imm(3,8);add(4,23,24);madd(4,4,3,26);st(9,4,16);branch("num_shift_normalize");
+
+            label("num_shift_right_big");cmp(24,23);bc(HS,"num_shift_right_far");sub(27,23,24);addi(27,27,1);addi(0,27,1);call("alloc_array");mov(26,0);st(22,26,0);st(27,26,8);imm(8,0);imm(9,0);
+            label("num_shift_discard");cmp(9,24);bc(HS,"num_shift_discard_partial");imm(3,8);madd(4,9,3,19);ld(5,4,16);orReg(8,8,5);addi(9,9,1);branch("num_shift_discard");
+            label("num_shift_discard_partial");imm(3,1);lslv(10,3,25);subi(4,10,1);imm(3,8);madd(5,24,3,19);ld(5,5,16);andReg(5,5,4);orReg(8,8,5);
+            imm(9,0);imm(11,32);sub(11,11,25);imm(12,0xffffffffL);subi(13,27,1);
+            label("num_shift_right_loop");cmp(9,13);bc(HS,"num_shift_right_round");imm(3,8);add(4,9,24);madd(5,4,3,19);ld(6,5,16);udiv(6,6,10);zeroCmp(25);bc(EQ,"num_shift_right_store");addi(4,4,1);cmp(4,23);bc(HS,"num_shift_right_store");madd(5,4,3,19);ld(7,5,16);lslv(7,7,11);andReg(7,7,12);orReg(6,6,7);
+            label("num_shift_right_store");madd(5,9,3,26);st(6,5,16);addi(9,9,1);branch("num_shift_right_loop");
+            label("num_shift_right_round");zeroCmp(22);bc(GE,"num_shift_normalize");zeroCmp(8);bc(EQ,"num_shift_normalize");imm(9,0);imm(10,1);imm(11,1L<<32);
+            label("num_shift_round_loop");zeroCmp(10);bc(EQ,"num_shift_normalize");cmp(9,27);bc(HS,"num_shift_normalize");imm(3,8);madd(4,9,3,26);ld(5,4,16);add(5,5,10);udiv(10,5,11);andReg(5,5,12);st(5,4,16);addi(9,9,1);branch("num_shift_round_loop");
+            label("num_shift_right_far");imm(0,1);zeroCmp(22);bc(GE,"num_shift_return");imm(0,-1);branch("num_shift_return");
+            label("num_shift_normalize");mov(0,26);call("num_normalize");label("num_shift_return");restoreBig();
         }
         void runtime(){
             label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
