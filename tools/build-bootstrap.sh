@@ -1,8 +1,10 @@
 #!/bin/sh
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-if command -v sha256sum >/dev/null; then HASH=$(sha256sum "$ROOT/src/Virelc.java" | cut -d' ' -f1)
-else HASH=$(shasum -a 256 "$ROOT/src/Virelc.java" | cut -d' ' -f1); fi
+cd "$ROOT"
+if command -v sha256sum >/dev/null; then hash() { sha256sum "$@"; }
+else hash() { shasum -a 256 "$@"; }; fi
+HASH=$(hash src/*.java tools/BuildBootstrap.java | hash | cut -d' ' -f1)
 DIR="$ROOT/build/bootstrap"
 mkdir -p "$DIR"
 OUT="$DIR/$HASH"

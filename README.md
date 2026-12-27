@@ -103,7 +103,7 @@ Printing an object emits its actual public field values and distinct public meth
 
 ### Faster bootstrap compilation
 
-Run `./tools/build-bootstrap.sh` once to compile the Java compiler using the installed Java 21 distribution's built-in compiler, with no dependencies. `./virelc` uses a local cache keyed by the SHA-256 of the exact compiler source; when the source changes it falls back to the original source-file launcher until rebuilt. The cache is ignored by Git and can be deleted. The test suite uses this mode; both modes emit identical object sample ELF bytes.
+The launcher builds the compiler on demand using Java 21. The cache key covers every src/*.java file and tools/BuildBootstrap.java. Delete build/bootstrap to force a clean rebuild. The generated ARM64 program requires no Java runtime.
 
 
 ## P3e: single inheritance and runtime method dispatch
