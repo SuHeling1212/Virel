@@ -35,3 +35,7 @@ for opt in 0 2 3; do
     ./virelc --target arm64-virt-runtime "$t/test.vir" -o "$t/test" --opt-level "$opt" --heap-bytes 4096
     run_image "$t/test" '[1, 1]\n[42, 1]\n[42, 1]\n[77, 3]\n[42, 8]\n[99, 8]\n[499, 8]\n[[499, 19], [499, 8]]\n[499, 8]'
 done
+# An invalid index must trap before the RHS has a chance to print.
+echo 'func rhs() { io.println("unexpected"); return 8 }; a=array.fill(2,0); a[2]=rhs()' > "$t/bounds.vir"
+./virelc --target arm64-virt-runtime "$t/bounds.vir" -o "$t/check" --opt-level 3
+run_image "$t/check" 'Virel trap: collection bounds or heap capacity violation'

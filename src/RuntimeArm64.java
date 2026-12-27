@@ -681,7 +681,21 @@ final class RuntimeArm64 {
     Ty index(Node n){
         Node owner=n.children().getFirst();
         Ty base=owner.tag().equals("name")&&uniqueSlots.containsKey(owner.value())?borrow(owner.value(),owner):expr(owner);
-        Ty element=indexType(base,n);push(0);
+        Ty element=indexType(base,n);
+        Node subscript=n.children().get(1);
+        if(optLevel>=2&&base.element!=null&&optStep()){
+            Long k=compactLiteral(subscript);
+            if(k!=null){
+                imm(1,k);call("array_get");return element;
+            }
+            if(subscript.tag().equals("name")&&assigned.contains(subscript.value())
+                &&!consts.containsKey(subscript.value())&&types.get(subscript.value())==Ty.INT){
+                ld(1,29,slot(subscript.value(),subscript));
+                emit(0xf240003f);bc(EQ,"memory_trap");asr1(1,1);
+                call("array_get");return element;
+            }
+        }
+        push(0);
         require(expr(n.children().get(1)),base.mapValue==null?Ty.INT:Ty.STRING,n);if(base.mapValue==null)call("num_index");mov(1,0);pop(0);call(base.mapValue==null?"array_get":"map_get");if(base==Ty.STRING)call("string_from_cp");return element;
     }
     void indexAssign(Node n,Node l,Node r){
@@ -699,7 +713,12 @@ final class RuntimeArm64 {
             if(container.element==null&&container.mapValue==null)throw error(i,"collection mutation requires a mutable array or map value");
             boolean map=container.mapValue!=null;leaf=map?container.mapValue:container.element;push(0);
             require(expr(i),map?Ty.STRING:Ty.INT,i);if(!map)call("num_index");push(0);
-            if(!map||j!=indices.size()-1||!n.value().equals("=")){mov(1,0);ld(0,31,16);call(map?"map_get":"array_get");}
+            if(!map&&j==indices.size()-1&&n.value().equals("=")&&optLevel>=2){
+                // Check before RHS effects, but do not load the overwritten value.
+                ld(1,31,16);ld(2,1,0);cmp(0,2);bc(HS,"memory_trap");
+            }else if(!map||j!=indices.size()-1||!n.value().equals("=")){
+                mov(1,0);ld(0,31,16);call(map?"map_get":"array_get");
+            }
         }
         Ty actual;
         if(n.value().equals("="))actual=expr(r);
@@ -1320,7 +1339,19 @@ final class RuntimeArm64 {
                 unary(new Node("unary",x.value(),x.at(),x.children()));
             else expr(x);}
         case "if"->{require(expr(n.children().get(0)),Ty.BOOL,n);String no=fresh("else"),end=fresh("ifend");zeroCmp(0);bc(EQ,no);Set<String> before=new LinkedHashSet<>(assigned);statement(n.children().get(1));Set<String> yes=new LinkedHashSet<>(assigned);branch(end);label(no);assigned=new LinkedHashSet<>(before);if(n.children().size()>2)statement(n.children().get(2));assigned.retainAll(yes);label(end);}
-        case "while"->{String start=fresh("while"),exit=fresh("exit");Set<String> before=new LinkedHashSet<>(assigned);if(optLevel>=2){int pos=a.code.size();if(neon)new NeonLoop(this).attempt(n,exit);if(a.code.size()==pos)new ModLoop(this).attempt(n,exit);if(a.code.size()==pos)new RegisterLoop(this).attempt(n,exit);}label(start);loopTest(n.children().get(0),exit);loops.push(new Loop(exit,start,handlerDepth));statement(n.children().get(1));loops.pop();branch(start);label(exit);assigned=before;}
+        case "while"->{
+            String start=fresh("while"),exit=fresh("exit");
+            Set<String> before=new LinkedHashSet<>(assigned);
+            if(optLevel>=2){
+                int pos=a.code.size();
+                if(neon)new NeonLoop(this).attempt(n,exit);
+                if(a.code.size()==pos)new ModLoop(this).attempt(n,exit);
+                if(a.code.size()==pos)new RegisterLoop(this).attempt(n,exit);
+            }
+            label(start);loopTest(n.children().get(0),exit);
+            loops.push(new Loop(exit,start,handlerDepth));statement(n.children().get(1));loops.pop();
+            branch(start);label(exit);assigned=before;
+        }
         case "for"->{statement(n.children().get(0));Set<String> before=new LinkedHashSet<>(assigned);String start=fresh("for"),step=fresh("step"),exit=fresh("exit");label(start);loopTest(n.children().get(1),exit);loops.push(new Loop(exit,step,handlerDepth));statement(n.children().get(3));loops.pop();label(step);assigned=new LinkedHashSet<>(before);statement(n.children().get(2));branch(start);label(exit);assigned=before;}
         case "foreach"->foreach(n);
         case "try"->emitTry(n);
