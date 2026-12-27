@@ -710,14 +710,28 @@ final class RuntimeArm64 {
         Node subscript=n.children().get(1);
         if(optLevel>=2&&base.element!=null&&optStep()){
             Long k=compactLiteral(subscript);
-            if(k!=null){
-                imm(1,k);call("array_get");return element;
+            if(k!=null&&k<4095){
+                imm(1,k);ld(2,0,0);cmp(1,2);bc(HS,"memory_trap");
+                ld(0,0,(k.intValue()+1)*8);return element;
+            }
+            int delta=0;
+            if(subscript.tag().equals("binary")&&Set.of("+","-").contains(subscript.value())){
+                Long offset=compactLiteral(subscript.children().getLast());
+                if(offset!=null&&offset<=4095){
+                    delta=offset.intValue()*(subscript.value().equals("+")?1:-1);
+                    subscript=subscript.children().getFirst();
+                }
             }
             if(subscript.tag().equals("name")&&assigned.contains(subscript.value())
                 &&!consts.containsKey(subscript.value())&&types.get(subscript.value())==Ty.INT){
-                ld(1,29,slot(subscript.value(),subscript));
-                emit(0xf240003f);bc(EQ,"memory_trap");asr1(1,1);
-                call("array_get");return element;
+                readLocal(1,subscript.value());
+                // A small integral shift cannot turn a nonintegral rational or
+                // a boxed large integer into an addressable array index.
+                testLowBit(1);bc(EQ,"memory_trap");asr1(1,1);
+                if(delta>0)addi(1,1,delta);
+                if(delta<0)subi(1,1,-delta);
+                ld(2,0,0);cmp(1,2);bc(HS,"memory_trap");
+                imm(2,8);madd(0,1,2,0);ld(0,0,8);return element;
             }
         }
         push(0);
@@ -847,7 +861,16 @@ final class RuntimeArm64 {
             case "**"->{call("num_pow");return Ty.INT;}
             case "&","|","^"->{imm(2,op.equals("&")?0:op.equals("|")?1:2);call("num_bitwise");return Ty.INT;}
             case "<<",">>"->{imm(2,op.equals("<<")?0:1);call("num_shift");return Ty.INT;}
-            case "<",">","<=",">="->{call("num_compare");zeroCmp(0);cset(0,switch(op){case "<"->LT;case ">"->GT;case "<="->LE;default->GE;});return Ty.BOOL;}
+            case "<",">","<=",">="->{
+                int cond=switch(op){case "<"->LT;case ">"->GT;case "<="->LE;default->GE;};
+                if(optLevel>=2&&optStep()){
+                    String slow=fresh("boxed_compare"),done=fresh("compared");
+                    andReg(3,0,1);testLowBit(3);bc(EQ,slow);
+                    cmp(1,0);branch(done);
+                    label(slow);call("num_compare");zeroCmp(0);label(done);
+                }else{call("num_compare");zeroCmp(0);}
+                cset(0,cond);return Ty.BOOL;
+            }
             default->throw error(n,"unsupported runtime operator: "+op);
         }
     }
