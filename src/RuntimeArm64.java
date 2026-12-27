@@ -1562,6 +1562,33 @@ final class RuntimeArm64 {
     // Tagged compact integer or hidden [sign, count, base-2^32 limbs].
     // All boxed values published to source are normalized and immutable.
     void asr1(int d,int n){emit(0x9341fc00|(n<<5)|d);}
+    // Both arguments remain intact for the boxed/rational fallback.
+    void compactPair(String slow){
+        andReg(3,0,1);emit(0xf240007f);bc(EQ,slow);
+    }
+    void smallAdd(){
+        String slow=fresh("boxed_add"),minus=fresh("sub"),done=fresh("sum");
+        compactPair(slow);
+        // left=(2a+1), right-1=2b. Signed overflow is precisely a tag overflow.
+        subi(3,0,1);zeroCmp(2);bc(NE,minus);
+        emit(0xab030024);branch(done); // ADDS x4,x1,x3
+        label(minus);emit(0xeb030024);
+        label(done);bc(VS,slow);mov(0,4);emit(0xd65f03c0);
+        label(slow);
+    }
+    void smallMultiply(){
+        String slow=fresh("boxed_mul");compactPair(slow);
+        subi(3,1,1);asr1(4,0);madd(5,3,4,31);
+        emit(0x9b447c66); // SMULH x6,x3,x4
+        emit(0x937ffca7); // ASR x7,x5,#63
+        cmp(6,7);bc(NE,slow);addi(0,5,1);emit(0xd65f03c0);label(slow);
+    }
+    void smallRem(){
+        String slow=fresh("boxed_mod");compactPair(slow);
+        imm(3,1);cmp(0,3);bc(LE,"trap");zeroCmp(1);bc(MI,"trap");
+        asr1(3,1);asr1(4,0);udiv(5,3,4);msub(6,5,4,3);
+        add(0,6,6);addi(0,0,1);emit(0xd65f03c0);label(slow);
+    }
     void numberRuntime(){
         label("num_encode");imm(1,-(1L<<62));cmp(0,1);bc(LT,"num_box_raw");imm(1,(1L<<62)-1);cmp(0,1);bc(GT,"num_box_raw");
         add(0,0,0);addi(0,0,1);emit(0xd65f03c0);
@@ -1592,7 +1619,8 @@ final class RuntimeArm64 {
         label("num_compare_both_box");ld(2,1,0);ld(3,0,0);cmp(2,3);bc(EQ,"num_compare_same_sign");mov(0,2);emit(0xd65f03c0);
         label("num_compare_same_sign");push(30);push(2);call("num_cmp_mag");pop(2);zeroCmp(2);bc(GE,"num_compare_result");sub(0,31,0);
         label("num_compare_result");pop(30);emit(0xd65f03c0);
-        label("num_equal");push(30);call("num_compare");zeroCmp(0);cset(0,EQ);pop(30);emit(0xd65f03c0);
+        label("num_equal");compactPair("equal_fallback");cmp(1,0);cset(0,EQ);emit(0xd65f03c0);
+        label("equal_fallback");push(30);call("num_compare");zeroCmp(0);cset(0,EQ);pop(30);emit(0xd65f03c0);
         bigAddRuntime();bigMultiplyRuntime();bigStringRuntime();bigDivisionRuntime();bigPowerRuntime();rationalRuntime();bitwiseRuntime();shiftRuntime();
     }
     void saveBig(){push(30);for(int r=19;r<=27;r++)push(r);}
@@ -1693,13 +1721,13 @@ final class RuntimeArm64 {
         String no=fresh("not_fraction");imm(3,1);andReg(4,r,3);zeroCmp(4);bc(NE,no);ld(4,r,0);zeroCmp(4);bc(EQ,dest);label(no);
     }
     void rationalRuntime(){
-        label("num_addsub");ifRat(0,"rat_binary");ifRat(1,"rat_binary");branch("int_addsub");
-        label("num_mul");ifRat(0,"rat_multiply");ifRat(1,"rat_multiply");branch("int_mul");label("rat_multiply");imm(2,2);branch("rat_binary");
+        label("num_addsub");smallAdd();ifRat(0,"rat_binary");ifRat(1,"rat_binary");branch("int_addsub");
+        label("num_mul");smallMultiply();ifRat(0,"rat_multiply");ifRat(1,"rat_multiply");branch("int_mul");label("rat_multiply");imm(2,2);branch("rat_binary");
         label("num_divrem");zeroCmp(2);bc(NE,"num_mod_only");ifRat(0,"rat_divide");ifRat(1,"rat_divide");
         imm(3,1);cmp(0,3);bc(EQ,"trap");andReg(4,0,3);andReg(5,1,3);andReg(4,4,5);zeroCmp(4);bc(EQ,"rat_integer_div");
         asr1(3,1);asr1(4,0);emit(0x9ac00c00|(4<<16)|(3<<5)|5);msub(6,5,4,3);zeroCmp(6);bc(NE,"rat_integer_div");mov(0,5);branch("num_encode");
         label("rat_integer_div");mov(3,0);mov(0,1);mov(1,3);branch("rat_make");
-        label("num_mod_only");ifRat(0,"trap");ifRat(1,"trap");branch("int_divrem");
+        label("num_mod_only");smallRem();ifRat(0,"trap");ifRat(1,"trap");branch("int_divrem");
         label("rat_divide");imm(2,3);branch("rat_binary");
         label("rat_split");ifRat(0,"rat_split_pair");imm(1,3);emit(0xd65f03c0);
         label("rat_split_pair");ld(1,0,16);ld(0,0,8);emit(0xd65f03c0);
@@ -1728,7 +1756,8 @@ final class RuntimeArm64 {
         label("rat_binary_div");mov(1,19);mov(0,22);call("int_mul");mov(24,0);mov(1,20);mov(0,21);call("int_mul");
         label("rat_binary_make");mov(1,0);mov(0,24);call("rat_make");restoreBig();
 
-        label("num_compare");ifRat(0,"rat_compare");ifRat(1,"rat_compare");branch("int_compare");
+        label("num_compare");compactPair("compare_fallback");cmp(1,0);cset(3,GT);cset(4,LT);sub(0,3,4);emit(0xd65f03c0);
+        label("compare_fallback");ifRat(0,"rat_compare");ifRat(1,"rat_compare");branch("int_compare");
         label("rat_compare");saveBig();mov(24,0);mov(0,1);call("rat_split");mov(19,0);mov(20,1);mov(0,24);call("rat_split");mov(21,0);mov(22,1);
         mov(1,19);mov(0,22);call("int_mul");mov(24,0);mov(1,21);mov(0,20);call("int_mul");mov(1,24);call("int_compare");restoreBig();
 
