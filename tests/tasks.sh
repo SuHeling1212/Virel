@@ -40,3 +40,10 @@ finally:
     p.kill()
     p.wait()
 PY
+for bad in 'func unused() { Shared.load(false) }' 'CPU.resumeA(null)' 'Shared.store(1,"x")' 'CPU.mapB(1)' 'CPU.yield()'; do
+    echo "$bad" >"$t/bad.vir"
+    if build "$t/bad.vir" "$d/a.vir" "$d/b.vir"; then exit 1; fi
+done
+echo 'Shared.load(512)' >"$t/bounds.vir"
+build "$t/bounds.vir" "$d/a.vir" "$d/b.vir"
+run_image "$t/main" 'Virel trap: integer, division or stack safety violation'

@@ -27,7 +27,15 @@ final class UserContext {
         for(int i=0;i<2;i++)if(code[i]!=null){
             a.tableEntry(table(i),9,(ROOT+0x6000+i*4096)|3);
             a.tableEntry(table(i),0,(0x40200000L+i*BLOCK)|0x7c5L|(1L<<53));
-            for(int j=2;j<=8;j++)
+            // Map only the upper MiB of the stack block. Leave a hardware guard below.
+            long stack=ROOT+0xa000+i*4096;
+            a.tableEntry(table(i),2,stack|3);
+            a.imm(9,stack+2048);a.imm(10,(0x46100000L+i*0x1000000L)|nx|0x747);
+            a.imm(11,stack+4096);a.imm(12,4096);
+            a.label("task_stack"+i);
+            a.st(10,9,0);a.addi(9,9,8);a.add(10,10,12);a.cmp(9,11);
+            a.bc(RuntimeArm64.LO,"task_stack"+i);
+            for(int j=3;j<=8;j++)
                 a.tableEntry(table(i),j,(0x46000000L+i*0x1000000L+(j-2)*BLOCK)|nx|0x745);
             a.tableEntry(context(i),32,0x80000000L);
             a.tableEntry(context(i),33,0x340);

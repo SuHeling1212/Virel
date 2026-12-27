@@ -1115,7 +1115,14 @@ final class RuntimeArm64 {
             else if(ARRAY_BUILTINS.containsKey(name)){if(count!=ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
             else if(CORE_BUILTINS.containsKey(name)){if(count!=CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
             else if(name.startsWith("native."))nativeArity(name,count,n);
-            else if(CAP_BUILTINS.contains(name)){capArity(n,name,count);if(name.equals("device.get")||name.equals("hardware.register"))deviceId(n,name);}
+            else if(CAP_BUILTINS.contains(name)){
+                List<Ty> known=new ArrayList<>();
+                for(int i=1;i<=count;i++)known.add(switch(n.children().get(i).tag()){
+                    case "number"->Ty.INT;case "boolean"->Ty.BOOL;case "string"->Ty.STRING;
+                    case "null"->Ty.NULL;default->Ty.UNKNOWN;
+                });
+                capCallType(n,name,known);
+            }
             else if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
             for(int i=1;i<n.children().size();i++)shapeCheck(n.children().get(i));return;
         }
