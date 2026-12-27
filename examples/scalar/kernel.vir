@@ -1,0 +1,8 @@
+class Point { x=2; y=3 }
+func square(x) { return x*x }
+a=9
+a=7
+b=square(a)
+dead=b*5
+io.println(b+1)
+io.println(new Point().x)

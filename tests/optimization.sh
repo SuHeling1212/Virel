@@ -15,7 +15,9 @@ grep -Eq 'rules=[1-9][0-9]*, folds=0, DAG reuse=0' "$TMP/o1.log"
 grep -Eq 'rules=[1-9][0-9]*, folds=[1-9][0-9]*, DAG reuse=[1-9][0-9]*' "$TMP/o2.log"
 test "$(wc -c < "$TMP/o2.elf")" -lt "$(wc -c < "$TMP/o1.elf")"
 test "$(wc -c < "$TMP/o1.elf")" -lt "$(wc -c < "$TMP/o0.elf")"
-cmp "$TMP/o2.elf" "$TMP/o3.elf"
+test "$(wc -c < "$TMP/o3.elf")" -le "$(wc -c < "$TMP/o2.elf")"
+./virelc --target arm64-virt-runtime examples/optimization/kernel.vir -o "$TMP/repeat.elf" --opt-level 3
+cmp "$TMP/repeat.elf" "$TMP/o3.elf"
 ./virelc --target arm64-virt-runtime examples/optimization/kernel.vir -o "$TMP/zero.elf" --opt-budget 0
 cmp "$TMP/zero.elf" "$TMP/o0.elf"
 ./virelc --target arm64-virt-runtime examples/optimization/kernel.vir -o "$TMP/again.elf"

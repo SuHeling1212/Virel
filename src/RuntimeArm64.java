@@ -1749,6 +1749,21 @@ final class RuntimeArm64 {
         if(!mmuProbe.isEmpty()){text("Virel MMU probe unexpectedly returned\r\n");branch("halt");}
     }
     byte[] image(Node program){
+        byte[] checked=emitImage(program);
+        if(optLevel!=3 || optBudget==0)return checked;
+        ScalarPass pass=new ScalarPass(this);
+        Node optimized=pass.optimize(program);
+        if(optimized==program)return checked;
+        RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget);
+        next.mmuEnabled=mmuEnabled;
+        next.mmuProbe=mmuProbe;
+        byte[] candidate=next.emitImage(optimized);
+        optBudget=next.optBudget;
+        if(candidate.length>=checked.length)return checked;
+        System.out.println("O3 propagated="+pass.propagated+", eliminated="+pass.removed+", specialized="+pass.calls+", scalar fields="+pass.scalars);
+        return candidate;
+    }
+    private byte[] emitImage(Node program){
         for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(n.tag().equals("const")){if(consts.containsKey(n.value()))throw error(n,"duplicate constant");consts.put(n.value(),a.evaluate(n.children().get(0)));}else if(n.tag().equals("func")){List<Node> ps=n.children().subList(0,n.children().size()-1);if(ps.size()>64)throw error(n,"up to 64 arguments supported");Set<String> names=new HashSet<>();for(Node p:ps)if(!names.add(p.value()))throw error(p,"duplicate parameter");String key=n.value()+"/"+ps.size();if(functions.putIfAbsent(key,new Function(n,List.copyOf(ps),null,false))!=null)throw error(n,"duplicate function "+key);}}
         registerClasses(program);
         for(Function f:functions.values())shapeCheck(f.node.children().get(f.node.children().size()-1));
