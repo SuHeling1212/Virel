@@ -173,3 +173,4 @@ if [ "${VIREL_QEMU_MMU:-off}" = on ]; then
 fi
 ./tests/cow.sh
 ./tests/small_numbers.sh
+./tests/register_loop.sh
