@@ -230,3 +230,14 @@ This board-specific, single-core model is a starting point for drivers. It does 
 Optional optimization is controlled by `--opt-level 0..3` and a deterministic work budget `--opt-budget 0..1000000` (default 100000). O0 disables this optional pass, O1 enables a local operator/literal-slot rule index, and O2 adds bounded structural interning of compact integer literal trees. O3 currently uses the O2 implementation, pending deeper analysis. Rules cover numeric identity operations and squaring, with the already-evaluated left operand used once; string concatenation, calls and field access retain their original evaluation behavior. The constant DAG uses exact structural keys (operator and canonical child IDs), not hash equality alone. Only compact integer literals and +, -, * with compact intermediate results participate, avoiding expensive unbounded constant arithmetic. A depth limit and deterministic work budget fall back to ordinary native code; all necessary checks still apply. The compiler reports rule hits, constant folds, DAG reuse and remaining budget.
 
 This pass does not yet perform general taint/impact analysis, alias-based common subexpression elimination, cross-function optimization, a persistent incrementality cache or an E-graph. Existing mandatory static evaluation remains part of the baseline even at O0. Optimization may change temporary allocation pressure and execution time.
+
+## P4b: inspectable impact/dependency graph
+
+```sh
+./virelc --target arm64-virt-runtime examples/impact/kernel.vir -o build/impact.elf --allow-hardware counter --impact-report build/impact.tsv --impact-budget 100000
+./tests/impact.sh
+```
+
+The optional report is a deterministic tab-separated directed graph of source-level variable dependencies, expression nodes, direct function parameters/returns, external or unknown calls, observable effects and explicit control dependencies. A worklist propagates affectedness along graph edges, including recursion and cyclic assignments. For example, a function that ignores an affected input and returns a literal may have an unmarked return, while branches controlled by that input mark their assignments. Dynamic dispatch and unknown calls conservatively use a shared object-state node and are marked as possible sources. Separate effect summaries preserve dependencies even when return values do not depend on external input.
+
+The report is flow-insensitive and context-insensitive. It does not prove that unmarked nodes are safe to move or remove, does not fully model implicit control transfer, traps, memory aliasing or concurrency, and is not yet used to authorize rewrites. It is optional and does not change emitted native code. The independent graph budget (default 100000, maximum 1000000) bounds node/edge visits and reachability work; exhaustion emits an explicit unknown/incomplete report, never a partial classification presented as complete.

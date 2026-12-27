@@ -115,3 +115,5 @@ check arm64-virt-runtime "$TMP/register-stale.vir" 'Virel trap: destroyed object
 for opt in 0 2; do
     check arm64-virt-runtime examples/optimization/kernel.vir '[1, 1, 1, 1]\n1\n[2/3, 2/3, 4/9, 2/3]\n[100000000000000000000, 100000000000000000000, 10000000000000000000000000000000000000000, 100000000000000000000]\n50\nVirel0\n4\n2' 16384 "$opt"
 done
+
+check arm64-virt-runtime examples/impact/kernel.vir 'true\n7\n9\n5\n1\n3\ntrue' 4096 counter

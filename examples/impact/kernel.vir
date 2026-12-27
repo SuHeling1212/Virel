@@ -1,0 +1,29 @@
+func double(x) { return x*2 }
+func ignore(x) { return 7 }
+func touch(r) { r.read(); return 9 }
+func recursive(x,n) {
+    if n==0 { return x }
+    return recursive(x,n-1)
+}
+r=hardware.register("CNTVCT_EL0")
+input=r.read()
+dependent=double(input)
+independent=ignore(input)
+effectOnly=touch(r)
+constant=2+3
+conditional=0
+if input>=0 {
+    conditional=1
+}
+loop=0
+while loop<3 {
+    loop++
+}
+recursiveValue=recursive(input,2)
+io.println(dependent>=0)
+io.println(independent)
+io.println(effectOnly)
+io.println(constant)
+io.println(conditional)
+io.println(loop)
+io.println(recursiveValue>=0)
