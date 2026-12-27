@@ -80,7 +80,7 @@ final class NeonLoop {
         a.label(tail);a.zeroCmp(2);a.bc(RuntimeArm64.EQ,done);
         for(int j=0;j<streams.size();j++)a.emit(0xfd000000|((11+j)<<5)|(3*j));
         a.label(done);a.add(1,1,1);a.addi(1,1,1);a.st(1,29,a.slots.get(i));
-        if(i.equals(a.hotLocal))a.mov(18,1);
+        a.mirror(i,1);
         a.branch(exit);a.label(slow);
     }
     private void mask(int v){a.emit(0x4e201c00|((v+2)<<16)|(v<<5)|v);}

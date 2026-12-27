@@ -285,9 +285,13 @@ final class RuntimeArm64 {
     int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=frameBytes;frameBytes+=8;slots.put(name,next);return next;}
     void reset(String ret){expectedReturn=null;currentClass=null;slots=new LinkedHashMap<>();types=new LinkedHashMap<>();assigned=new LinkedHashSet<>();returnLabel=ret;loops.clear();}
     Map<Node,DynamicSum> dynamicSums=Map.of();
-    String hotLocal;
-    void readLocal(int reg,String name){if(name.equals(hotLocal))mov(reg,18);else ld(reg,29,slots.get(name));}
-    void bind(String name,Ty t,Node n){if(name.equals("this"))throw error(n,"cannot rebind this");requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&!assignable(t,prev))throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));initOwnership(name,t);if(name.equals(hotLocal))mov(18,0);assigned.add(name);}
+    Map<String,Integer> registers=Map.of();
+    void mirror(String name,int src){
+        Integer reg=registers.get(name);
+        if(reg!=null)mov(reg,src);
+    }
+    void readLocal(int reg,String name){if(registers.containsKey(name))mov(reg,registers.get(name));else ld(reg,29,slots.get(name));}
+    void bind(String name,Ty t,Node n){if(name.equals("this"))throw error(n,"cannot rebind this");requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&!assignable(t,prev))throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));initOwnership(name,t);mirror(name,0);assigned.add(name);}
     // A fresh private array can be updated until a value read may publish
     // it. Keep the witness in the frame so paths, exceptions and loops agree.
     void initOwnership(String name,Ty t){
@@ -803,21 +807,34 @@ final class RuntimeArm64 {
     }
     // Tagged small integers preserve signed order. Branch directly on the
     // flags for the hot loop edge, keeping exact comparison for boxed values.
+    boolean cachedNumber(Node n){
+        return n.tag().equals("name")&&assigned.contains(n.value())&&types.get(n.value())==Ty.INT
+            &&!consts.containsKey(n.value())&&registers.containsKey(n.value());
+    }
     void loopTest(Node n,String exit){
         if(optLevel>=2&&n.tag().equals("binary")&&Set.of("<",">","<=",">=").contains(n.value())&&optStep()){
             Node left=n.children().get(0),right=n.children().get(1);
+            if(cachedNumber(left)&&cachedNumber(right)){
+                int lhs=registers.get(left.value()),rhs=registers.get(right.value());
+                String slow=fresh("boxed"),body=fresh("body");
+                int fail=switch(n.value()){case "<"->GE;case ">"->LE;case "<="->GT;default->LT;};
+                andReg(3,lhs,rhs);testLowBit(3);bc(EQ,slow);
+                cmp(lhs,rhs);bc(fail,exit);branch(body);
+                label(slow);mov(1,lhs);mov(0,rhs);call("num_compare");zeroCmp(0);bc(fail,exit);
+                label(body);return;
+            }
             Long bound=compactLiteral(right);
             if(left.tag().equals("name")&&!consts.containsKey(left.value())&&types.get(left.value())==Ty.INT&&bound!=null){
-                boolean cached=left.value().equals(hotLocal)&&assigned.contains(hotLocal);
+                boolean cached=registers.containsKey(left.value())&&assigned.contains(left.value());
                 if(!cached){load(left.value(),left);mov(1,0);}
                 numberLiteral(bound);
                 String slow=fresh("boxed"),body=fresh("body");
-                int index=cached?18:1;
+                int index=cached?registers.get(left.value()):1;
                 emit(0xf240001f|(index<<5));bc(EQ,slow); // TST index,#1
                 cmp(index,0);
                 int fail=switch(n.value()){case "<"->GE;case ">"->LE;case "<="->GT;default->LT;};
                 bc(fail,exit);branch(body);
-                label(slow);if(cached)mov(1,18);call("num_compare");zeroCmp(0);bc(fail,exit);
+                label(slow);if(cached)mov(1,index);call("num_compare");zeroCmp(0);bc(fail,exit);
                 label(body);return;
             }
         }
@@ -1414,9 +1431,12 @@ final class RuntimeArm64 {
         Function f=u.function;Node body=u.body;
         if(u.result!=Ty.VOID&&!returns(body))throw error(f.node,"function lacks explicit value return on all paths");
         String ret=fresh("ret");reset(ret);expectedReturn=u.result;currentClass=f.owner;label(u.label);prologue();
-        hotLocal=optLevel>=2&&f.owner==null?new HotLocal(this).pick(body):null;
-        for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8){incoming.put(a.code.size(),i-8);ld(9,29,0);}st(i<8?i:9,29,slot(p.value(),p));initOwnership(p.value(),u.args.get(i));if(p.value().equals(hotLocal))mov(18,i<8?i:9);}
-        statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);epilogue();hotLocal=null;
+        registers=optLevel>=2&&f.owner==null?new HotLocal(this).pick(body):Map.of();
+        for(int reg:registers.values())if(reg>=19){st(reg,29,frameBytes);frameBytes+=8;}
+        for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8){incoming.put(a.code.size(),i-8);ld(9,29,0);}st(i<8?i:9,29,slot(p.value(),p));initOwnership(p.value(),u.args.get(i));mirror(p.value(),i<8?i:9);}
+        statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);
+        for(int reg:registers.values())if(reg>=19)ld(reg,29,(reg-19)*8);
+        epilogue();registers=Map.of();
     }
 
     // Encoding is confined to the target adapter. Library code names operations.

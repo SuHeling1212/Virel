@@ -166,7 +166,7 @@ final class RegisterLoop {
     private void spill(){
         inputs.forEach((name,r)->{
             if(name.equals(index)||values.containsKey(name)){
-                encode(r);a.st(17,29,a.slots.get(name));if(name.equals(a.hotLocal))a.mov(18,17);
+                encode(r);a.st(17,29,a.slots.get(name));a.mirror(name,17);
             }
         });
     }

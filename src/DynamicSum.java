@@ -66,8 +66,8 @@ record DynamicSum(String index,String sum,String limit,long step) {
         // n < 2^32, step < 2^30. Every partial sum fits the compact tag.
         a.imm(3,step*2);a.madd(1,1,3,2);
         a.st(0,29,a.slots.get(index));a.st(1,29,a.slots.get(sum));
-        if(index.equals(a.hotLocal))a.mov(18,0);
-        if(sum.equals(a.hotLocal))a.mov(18,1);
+        a.mirror(index,0);
+        a.mirror(sum,1);
         a.branch(exit);a.label(slow);
     }
 }

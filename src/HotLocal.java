@@ -1,24 +1,32 @@
 import java.util.*;
 
-/** One platform scratch register, allocated across the CFG of a leaf unit.
+/** Up to four registers, allocated across the CFG of a leaf unit.
  * Reject calls, exceptions and indirect mutations. Preserve stack GC roots. */
 final class HotLocal {
     private final Map<String,Integer> benefit=new LinkedHashMap<>();
     private final RuntimeArm64 backend;
     HotLocal(RuntimeArm64 backend){this.backend=backend;}
-    String pick(Node body){
-        if(!walk(body,1))return null;
-        String best=null;
-        int score=2;
-        for(var e:benefit.entrySet())if(e.getValue()>score){
-            best=e.getKey();score=e.getValue();
-        }
-        return best;
+    private final Set<String> tests=new LinkedHashSet<>();
+    Map<String,Integer> pick(Node body){
+        if(!walk(body,1))return Map.of();
+        Map<String,Integer> regs=new LinkedHashMap<>();
+        benefit.entrySet().stream().filter(e->e.getValue()>2)
+            .sorted(Map.Entry.<String,Integer>comparingByValue().reversed())
+            .forEach(e->{
+                if(regs.isEmpty()||regs.size()<4&&tests.contains(e.getKey()))
+                    regs.put(e.getKey(),18+regs.size());
+            });
+        return regs;
     }
     boolean walk(Node n,int weight){
         if(!backend.optStep())return false;
         switch(n.tag()){
-            case "while","for"->weight=Math.min(1000,weight*10);
+            case "while","for"->{
+                weight=Math.min(1000,weight*10);
+                Node test=n.children().get(n.tag().equals("while")?0:1);
+                if(test.tag().equals("binary")&&Set.of("<","<=",">",">=").contains(test.value()))
+                    for(Node x:test.children())if(x.tag().equals("name"))tests.add(x.value());
+            }
             case "assign"->{
                 Node left=n.children().getFirst();
                 if(!left.tag().equals("name"))return false;

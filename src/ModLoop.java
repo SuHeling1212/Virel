@@ -94,7 +94,7 @@ final class ModLoop {
     private void write(String name,int reg,Node site){
         a.add(reg,reg,reg);a.addi(reg,reg,1);
         a.st(reg,29,a.slot(name,site));
-        if(name.equals(a.hotLocal))a.mov(18,reg);
+        a.mirror(name,reg);
     }
     private void emit(Node loop,String exit,Node end,Long limit,long d,int bit,Affine l,Affine r){
         String slow=a.fresh("generic"),head=a.fresh("affine");
