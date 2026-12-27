@@ -97,3 +97,5 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/text_library.sh
 
 ./tests/mmu_options.sh
+
+./tests/function_values.sh

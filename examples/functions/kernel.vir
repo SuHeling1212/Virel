@@ -1,0 +1,45 @@
+import "mathfn.vir"
+func inc(x) { return x+1 }
+func twice(x) { return x*2 }
+func keep(x) { return x>=2 }
+func stringify(x) { return string(x) }
+func apply(f,x) { return f(x) }
+func choose() { return inc }
+func overload() { return 7 }
+func overload(x) { return x+7 }
+class Driver {
+    callback=inc
+    func run(x) {
+        f=this.callback
+        return f(x)
+    }
+}
+f=inc
+io.println(f)
+io.println(type(f))
+io.println(is(f,"function"))
+io.println(f(3))
+io.println(apply(f,5))
+io.println(apply(twice,6))
+io.println(choose()(8))
+g=function(overload,0)
+h=function(overload,1)
+io.println(g())
+io.println(h(3))
+io.println(f==inc)
+io.println(f==twice)
+io.println([f]==[inc])
+io.println(array.indexOf([inc,f],inc))
+io.println([inc][0](9))
+a=[1,2,3]
+io.println(array.map(a,inc))
+io.println(array.map(a,stringify))
+io.println(array.filter(a,keep))
+io.println(a)
+io.println(array.map([],inc))
+d=new Driver()
+io.println(d)
+io.println(d.run(4))
+importedFn=imported.add3
+io.println(importedFn(7))
+io.println(array.map([1,2],importedFn))

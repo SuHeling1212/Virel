@@ -1,0 +1,4 @@
+namespace imported {
+    func add3(x) { return x+3 }
+    private func secret(x) { return x }
+}

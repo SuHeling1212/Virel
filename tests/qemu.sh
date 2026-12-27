@@ -154,3 +154,7 @@ if [ "${VIREL_QEMU_MMU:-off}" = on ]; then
         run_image "$TMP/probe.elf" "$expected"
     done
 fi
+
+check arm64-virt-runtime examples/functions/kernel.vir "$(python3 tests/function_values_expected.py)" 16384
+printf '%s\n' 'class C { x=1 }; func access(a) { return a.x }; c=new C(); c.destroy(); io.println(array.map([c],access))' > "$TMP/callback-stale.vir"
+check arm64-virt-runtime "$TMP/callback-stale.vir" 'Virel trap: destroyed object reference'
