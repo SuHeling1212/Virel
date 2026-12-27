@@ -1,0 +1,7 @@
+io.println(CPU.resumeA(10000000)); io.println(CPU.resumeB(10000000))
+n=0
+while n<3 {
+ io.println(CPU.resumeA(10000000)); io.println(CPU.value())
+ io.println(CPU.resumeB(10000000)); io.println(CPU.value())
+ n++
+}

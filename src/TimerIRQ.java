@@ -1,7 +1,7 @@
 /** QEMU virt GICv3, single EL1 CPU, virtual timer PPI 27. */
 final class TimerIRQ {
     static final long DIST=0x08000000L, REDIST=0x080a0000L;
-    static final long COUNT=RuntimeArm64.HANDLER+8;
+    static final long COUNT=0x41000000L-40;
     static final int MASK=1<<27;
     private final RuntimeArm64 a;
     TimerIRQ(RuntimeArm64 a){this.a=a;}

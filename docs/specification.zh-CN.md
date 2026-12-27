@@ -270,3 +270,6 @@ O3 在顶层和普通函数检查直接创建的简单记录。仅当无继承�
 
 显式使用 `--mmu on --allow-hardware timer` 和 QEMU 的 `-machine virt,gic-version=3 -cpu cortex-a57 -smp 1`。CPU.level() 获取当前异常级，CPU.id() 返回 MPIDR 的 Aff0。Timer.arm(ticks) 写入一次性虚拟定时器，范围 1 至 2147483647，单位为计数器滴答。重新设置会覆盖旧的计时请求。Timer.interrupts() 返回已处理的定时器 IRQ 数，不读取时间推算次数。GICv3 的分发器、重分发器和 SGI/PPI 页按设备属性映射。EL1h IRQ 向量确认 PPI 27，关停定时器，递增计数，完成 EOI 并用 ERET 恢复。当前没有通用用户回调、任务切换、抢占式调度或多核支持。仅适用于上述机器配置。
 Timer.wait(ticks) 与 Timer.arm 使用相同权限、平台及区间。替换此前设置，阻塞至本次中断完成，返回时 IRQ 已打开。单核独占虚拟定时器。
+
+### ARM64 EL0
+--task-a a.vir [--task-b b.vir] 需要 runtime、MMU、timer 和 GICv3。每槽 2 MiB 代码、2 MiB 堆，独立栈和 GC 区。仅活动槽映射到 EL0。CPU.resumeA(ticks) 或 CPU.resumeB(ticks) 取代当前定时器，返回时屏蔽 IRQ。返回 0 结束（含运行时停机）、1 时间片耗尽、2 CPU.yield()、3 硬件异常、4 输出字节。CPU.value() 返回最近一次异常 EC 或输出字节。结束及异常不可恢复。EL0 无直接设备权限，读取 UART 触发异常。仅适用于单核 QEMU virt 冷启动，主程序与外部原生代码均可信。未保存 SIMD 状态，编译器不生成 SIMD。

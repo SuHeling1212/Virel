@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+. tests/run-image.inc
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+d=examples/tasks
+build(){
+ ./virelc --target arm64-virt-runtime "$1" -o "$t/main" --mmu on --allow-hardware timer --opt-level 3 --task-a "$2" --task-b "$3"
+}
+export VIREL_QEMU_MACHINE=virt,gic-version=3
+build "$d/kernel.vir" "$d/a.vir" "$d/b.vir"
+run_image "$t/main" '2\n2\n4\n52\n4\n55\n4\n50\n4\n55\n0\n0\n0\n0'
+echo 'while true {}' >"$t/spin.vir"
+echo 'io.readKey()' >"$t/fault.vir"
+echo 'io.println(CPU.resumeA(62500)); io.println(CPU.resumeB(10000000)); io.println(CPU.value()); io.println(CPU.resumeA(62500)); io.println(CPU.resumeB(10000000))' >"$t/kernel.vir"
+build "$t/kernel.vir" "$t/spin.vir" "$t/fault.vir"
+run_image "$t/main" '1\n3\n36\n1\n3'
+echo 'Timer.arm(1)' >"$t/bad.vir"
+if build "$d/kernel.vir" "$t/bad.vir" "$d/b.vir"; then exit 1; fi

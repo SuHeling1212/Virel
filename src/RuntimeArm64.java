@@ -8,8 +8,8 @@ import java.util.*;
 
 /** Freestanding, checked native runtime backend. */
 final class RuntimeArm64 {
-    static final long STACK_TOP=0x41000000L, STACK_BOTTOM=0x40f00000L, HEAP_START=0x42000000L, HEAP_END=0x43000000L;
-    static final long BITMAP_START=0x43000000L, MARK_START=0x44000000L, MARK_END=0x44800000L;
+
+
     final long heapEnd,bitmapEnd;
     final Set<String> hardware;
     NativeObject nativeObject;
@@ -61,10 +61,21 @@ final class RuntimeArm64 {
         }
         folds.put(n,Optional.ofNullable(result));return result;
     }
-    RuntimeArm64(){this(HEAP_END-HEAP_START);}
+    final long STACK_TOP,STACK_BOTTOM,HEAP_START,HEAP_END,BITMAP_START,MARK_START,MARK_END,LINE_CR_PENDING,HANDLER;
+    final boolean user;
+    UserContext tasks;
+    RuntimeArm64(){this(16777216);}
     RuntimeArm64(long bytes){this(bytes,Set.of());}
     RuntimeArm64(long bytes,Set<String> hardware){this(bytes,hardware,2,100000);}
     RuntimeArm64(long bytes,Set<String> hardware,int optLevel,long optBudget){
+        this(bytes,hardware,optLevel,optBudget,false);
+    }
+    RuntimeArm64(long bytes,Set<String> hardware,int optLevel,long optBudget,boolean user){
+        this.user=user;
+        STACK_TOP=user?0x80600000L:0x41000000L;STACK_BOTTOM=STACK_TOP-0x100000;
+        HANDLER=STACK_TOP-48;LINE_CR_PENDING=STACK_TOP-8;
+        HEAP_START=user?STACK_TOP:0x42000000L;HEAP_END=user?0x80800000L:0x43000000L;
+        BITMAP_START=HEAP_END;MARK_START=user?0x80a00000L:0x44000000L;MARK_END=MARK_START+0x800000;
         this.hardware=Set.copyOf(hardware);this.optLevel=optLevel;this.optBudget=optBudget;
         if(bytes<1024||bytes>HEAP_END-HEAP_START||bytes%8!=0)throw new IllegalArgumentException("heap budget must be 1024..16777216 bytes, divisible by 8");
         heapEnd=HEAP_START+bytes;bitmapEnd=BITMAP_START+((bytes+511)/512)*8;
@@ -134,7 +145,7 @@ final class RuntimeArm64 {
     static final Map<String,Integer> STRING_BUILTINS=Map.of("string",1,"string.length",1,"string.codePointAt",2,"string.fromCodePoint",1,"string.slice",3,"string.indexOf",2,"string.contains",2);
     static final Map<String,Integer> MAP_BUILTINS=Map.of("map.get",2,"map.put",3,"map.remove",2,"map.contains",2,"map.keys",1,"map.values",1,"map.merge",2,"map.empty",1);
     static final Map<String,Integer> IO_BUILTINS=Map.of("io.readKey",0,"io.readLine",0,"io.read",1,"io.write",1);
-    static final long LINE_CR_PENDING=STACK_TOP-8;
+
     static final Map<String,Integer> TEXT_BUILTINS=Map.of("string.split",2,"string.join",2,"string.replace",3,"string.trim",1,"string.upper",1,"string.lower",1,"string.encode",1,"string.decode",1);
     boolean needsCaseTables;
     static final Map<String,Integer> ARRAY_BUILTINS=Map.ofEntries(Map.entry("array.append",2),Map.entry("array.insert",3),Map.entry("array.remove",2),Map.entry("array.slice",3),Map.entry("array.concat",2),Map.entry("array.reverse",1),Map.entry("array.contains",2),Map.entry("array.indexOf",2),Map.entry("array.sort",1),Map.entry("array.map",2),Map.entry("array.filter",2));
@@ -146,7 +157,7 @@ final class RuntimeArm64 {
     static final Map<String,Integer> CORE_BUILTINS=Map.ofEntries(
         Map.entry("number",1),Map.entry("boolean",1),Map.entry("type",1),Map.entry("is",2),Map.entry("assert",1),
         Map.entry("math.abs",1),Map.entry("math.min",2),Map.entry("math.max",2),Map.entry("math.floor",1),Map.entry("math.ceil",1),Map.entry("math.round",1),Map.entry("math.pow",2),Map.entry("math.gcd",2),Map.entry("math.lcm",2),Map.entry("math.sum",1),Map.entry("math.sqrt",1));
-    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.arm","Timer.interrupts","CPU.level","CPU.id");
+    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.arm","Timer.interrupts","CPU.level","CPU.id","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value");
     static boolean capability(Ty t){return t==Ty.MEMORY||t==Ty.UART||t==Ty.REGISTER;}
     record Fix(int index,String label,int bits){}
     record Function(Node node,List<Node> params,Klass owner,boolean constructor){}
@@ -165,7 +176,7 @@ final class RuntimeArm64 {
     Ty expectedReturn;
     record Loop(String exit,String next,int depth){}
     int handlerDepth;
-    static final long HANDLER=STACK_TOP-48;
+
     void leaveHandlers(int depth){
         for(int i=depth;i<handlerDepth;i++){
             imm(9,HANDLER);ld(10,31,0);st(10,9,0);addi(31,31,96);
@@ -383,6 +394,15 @@ final class RuntimeArm64 {
         if(m==null)return Ty.VOID;Unit u=methodUnit(m,args,n);call(u.label);finishCall(cleanup);return u.result;
     }
     void capArity(Node n,String name,int count){
+        if(name.equals("CPU.yield")){
+            if(!user||count!=0)throw error(n,"CPU.yield() requires an EL0 task");
+            return;
+        }
+        if(name.startsWith("CPU.resume")||name.equals("CPU.value")){
+            if(tasks==null||name.endsWith("B")&&tasks.code[1]==null)throw error(n,"missing EL0 task");
+            if(count!=(name.equals("CPU.value")?0:1))throw error(n,"wrong task argument count");
+            return;
+        }
         if((name.startsWith("Timer.")||name.startsWith("CPU."))&&(!timer()||!mmuEnabled))
             throw error(n,"requires --allow-hardware timer and --mmu on");
         boolean ok=switch(name){case "Timer.wait","Timer.arm"->count==1;case "Timer.interrupts","CPU.level","CPU.id"->count==0;case "Memory.allocate"->count==1||count==2;case "Memory.sizeOf","device.get","hardware.register"->count==1;case "Memory.pageSize"->count==0;default->false;};
@@ -406,6 +426,8 @@ final class RuntimeArm64 {
         if(name.equals("device.get")||name.equals("hardware.register")){deviceId(n,name);return name.equals("device.get")?Ty.UART:Ty.REGISTER;}
         if(name.equals("Memory.allocate")){for(Ty t:args)checkKnown(t,Ty.INT,n);return Ty.MEMORY;}
         if(name.equals("Timer.arm")||name.equals("Timer.wait")){checkKnown(args.getFirst(),Ty.INT,n);return Ty.VOID;}
+        if(name.equals("CPU.yield"))return Ty.VOID;
+        if(name.startsWith("CPU.resume"))checkKnown(args.getFirst(),Ty.INT,n);
         if(name.equals("Memory.sizeOf"))checkKnown(args.get(0),Ty.MEMORY,n);
         return Ty.INT;
     }
@@ -420,6 +442,9 @@ final class RuntimeArm64 {
             case "Timer.wait"->call("irq_wait");
             case "Timer.arm"->call("irq_arm");
             case "Timer.interrupts"->{imm(1,TimerIRQ.COUNT);ld(0,1,0);call("cap_uencode");}
+            case "CPU.yield"->emit(0xd4000041);
+            case "CPU.value"->{imm(1,UserContext.VALUE);ld(0,1,0);call("cap_uencode");}
+            case "CPU.resumeA","CPU.resumeB"->{call(name.endsWith("A")?"enter0":"enter1");call("num_encode");}
             case "CPU.level"->{emit(0xd5384240);imm(1,4);udiv(0,0,1);call("num_encode");}
             case "CPU.id"->{emit(0xd53800a0);imm(1,255);andReg(0,0,1);call("num_encode");}
         }return result;
@@ -1891,16 +1916,16 @@ final class RuntimeArm64 {
         label("io_line_cr");imm(3,1);st(3,23,0);label("io_line_done");st(20,19,0);mov(0,19);call("string_decode");restoreBig();
     }
     void runtime(){
-        label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
+        label("putc");if(user){emit(0xd4000021);emit(0xd65f03c0);}imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
         // Signed decimal formatting, unsigned absolute magnitude; handles Long.MIN_VALUE.
         label("printnum");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"print_big_num");emit(0x9341fc00);label("print_raw");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
-        exceptionRuntime();arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();hardwareRuntime();coreRuntime();arrayLibraryRuntime();textLibraryRuntime();ioRuntime();if(mmuEnabled)mmuRuntime();if(timer())new TimerIRQ(this).emit();
-        label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
+        exceptionRuntime();arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();hardwareRuntime();coreRuntime();arrayLibraryRuntime();textLibraryRuntime();ioRuntime();if(mmuEnabled)mmuRuntime();if(timer())new TimerIRQ(this).emit();if(tasks!=null)tasks.emit(this);
+        label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");if(user)emit(0xd4000001);emit(0xd503205f);branch("halt");
     }
     void mmuVectors(){
         branch("mmu_boot");
         while((a.code.size()*4)%2048!=0)emit(0xd503201f);
-        label("mmu_vectors");for(int i=0;i<16;i++){branch(timer()&&i==5?"irq_entry":"mmu_fault");for(int j=1;j<32;j++)emit(0xd503201f);}
+        label("mmu_vectors");for(int i=0;i<16;i++){branch(tasks!=null&&i==8?"lower_sync":tasks!=null&&i==9?"lower_irq":timer()&&i==5?"irq_entry":"mmu_fault");for(int j=1;j<32;j++)emit(0xd503201f);}
         label("mmu_boot");
     }
     void tableEntry(long table,int index,long descriptor){imm(9,table);imm(10,descriptor);st(10,9,index*8);}
@@ -1913,13 +1938,13 @@ final class RuntimeArm64 {
         emit(0xd5034fdf); // mask DAIF during bootstrap
         imm(0,Arm64.LOAD+labels.get("mmu_vectors")*4L);emit(0xd518c000); // VBAR_EL1
         emit(0xd5033fdf);
-        imm(9,PT_ROOT);imm(10,PT_STACK+(timer()?8192:4096));
+        imm(9,PT_ROOT);imm(10,tasks!=null?PT_ROOT+0x13000:PT_STACK+(timer()?8192:4096));
         label("mmu_clear");cmp(9,10);bc(HS,"mmu_tables");st(31,9,0);addi(9,9,8);branch("mmu_clear");
         label("mmu_tables");
         tableEntry(PT_ROOT,0,PT_LOW|3);tableEntry(PT_ROOT,1,PT_RAM|3);
         tableEntry(PT_LOW,(int)(Arm64.UART>>21),PT_UART|3);
         long nx=(1L<<53)|(1L<<54),normal=0x704L,rx=normal|0x80L|(1L<<54)|1,rw=normal|nx|1;
-        if(timer())new TimerIRQ(this).map(PT_STACK+4096,nx);
+        if(tasks!=null)tasks.map(this,nx);if(timer())new TimerIRQ(this).map(PT_STACK+4096,nx);
         tableEntry(PT_UART,(int)((Arm64.UART>>12)&511),Arm64.UART|nx|0x403);
         for(int i=0;i<5;i++)tableEntry(PT_RAM,i,0x40000000L+0x200000L*i|rx);
         tableEntry(PT_RAM,7,PT_STACK|3);
@@ -1950,6 +1975,10 @@ final class RuntimeArm64 {
         if(!mmuProbe.isEmpty()){text("Virel MMU probe unexpectedly returned\r\n");branch("halt");}
     }
     byte[] image(Node program){
+        byte[] kernel=optimizedImage(program);
+        return tasks==null?kernel:tasks.pack(kernel);
+    }
+    byte[] optimizedImage(Node program){
         byte[] checked=emitImage(program);
         if(optLevel!=3 || optBudget==0)return checked;
         ScalarPass pass=new ScalarPass(this);
@@ -1958,7 +1987,7 @@ final class RuntimeArm64 {
         FlowIR ir=new FlowIR(this);
         optimized=ir.optimize(optimized);
         if(optimized==program)return checked;
-        RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget);
+        RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget,user);next.tasks=tasks;
         next.nativeObject=nativeObject;next.mmuEnabled=mmuEnabled;
         next.mmuProbe=mmuProbe;
         byte[] candidate;
@@ -1978,7 +2007,7 @@ final class RuntimeArm64 {
         for(Function f:functions.values())shapeCheck(f.node.children().get(f.node.children().size()-1));
         infer(program);
         if(mmuEnabled)mmuVectors();
-        imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);
+        imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);if(!user){imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);}
         if(timer()&&!mmuEnabled)throw error(program,"timer requires --mmu on");
         if(mmuEnabled){call("mmu_enable");mmuProbe();if(timer())call("irq_init");}
         reset(null);prologue();for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(!Set.of("func","const","class").contains(n.tag()))statement(n);}branch("halt");for(Unit u:units.values())function(u);runtime();if(nativeObject!=null)nativeObject.emit(this);resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();

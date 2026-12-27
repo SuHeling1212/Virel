@@ -165,3 +165,4 @@ if [ "${VIREL_QEMU_MMU:-off}" = on ]; then
     ./virelc --target arm64-virt-runtime "$TMP/timer.vir" -o "$TMP/irq.elf" --mmu on --allow-hardware timer
     VIREL_QEMU_MACHINE=virt,gic-version=3 run_image "$TMP/irq.elf" 'Virel trap: timer interval out of range'
 fi
+if [ "${VIREL_QEMU_MMU:-off}" = on ]; then ./tests/tasks.sh; fi
