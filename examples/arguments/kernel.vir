@@ -1,0 +1,21 @@
+func sum(a,b,c,d,e,f,g,h,i,j,k) {
+    return a+b+c+d+e+f+g+h+i+j+k
+}
+func recur(a,b,c,d,e,f,g,h,n) {
+    if n==0 { return a }
+    return recur(a+n,b,c,d,e,f,g,h,n-1)
+}
+class Base {
+    value=0
+    init(a,b,c,d,e,f,g,h) { this.value=a+h }
+    func calc(a,b,c,d,e,f,g,h,i) { return this.value+h+i }
+}
+class Derived extends Base {
+    init(a,b,c,d,e,f,g,h) { super(a,b,c,d,e,f,g,h) }
+    func calc(a,b,c,d,e,f,g,h,i) { return super.calc(a,b,c,d,e,f,g,h,i)+1 }
+}
+f=function(sum,11)
+io.println(f(1,2,3,4,5,6,7,8,9,10,11))
+io.println(recur(0,2,3,4,5,6,7,8,10))
+obj=new Derived(1,2,3,4,5,6,7,8)
+io.println(obj.calc(1,2,3,4,5,6,7,8,9))

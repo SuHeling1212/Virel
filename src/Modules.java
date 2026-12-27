@@ -89,7 +89,7 @@ final class Modules {
     }
     Node namedFunctionReference(Module m,Node n,String scope,String path,Integer arity){
         if(path==null)return null;Symbol chosen=null;int actual=-1;
-        for(int i=0;i<=8;i++){if(arity!=null&&i!=arity)continue;Symbol x=lookup(m,scope,path+"/"+i,n);if(x!=null&&x.node.tag().equals("func")){if(chosen!=null)throw fail(n,"ambiguous function reference: "+path+"; use function(name, arity)");chosen=x;actual=i;}}
+        for(int i=0;i<=64;i++){if(arity!=null&&i!=arity)continue;Symbol x=lookup(m,scope,path+"/"+i,n);if(x!=null&&x.node.tag().equals("func")){if(chosen!=null)throw fail(n,"ambiguous function reference: "+path+"; use function(name, arity)");chosen=x;actual=i;}}
         return chosen==null?null:new Node("funcref",chosen.internal+"/"+actual,n.at(),List.of());
     }
     Node rewrite(Module m,Node n,String scope,Set<String> locals,boolean top){
@@ -103,7 +103,7 @@ final class Modules {
             if(target.tag().equals("name")&&target.value().equals("function")&&!locals.contains("function")){
                 if(n.children().size()!=3||!n.children().get(2).tag().equals("number"))throw fail(n,"function(name, arity) requires a literal arity");
                 int arity;try{arity=Integer.parseInt(n.children().get(2).value());}catch(NumberFormatException e){throw fail(n,"invalid function arity");}
-                if(arity<0||arity>8)throw fail(n,"function arity must be 0..8");
+                if(arity<0||arity>64)throw fail(n,"function arity must be 0..64");
                 Node ref=namedFunctionReference(m,n,scope,path(n.children().get(1)),arity);if(ref==null)throw fail(n,"unknown function reference");return ref;
             }
             if((target.tag().equals("name")&&locals.contains(target.value()))||(!target.tag().equals("name")&&!target.tag().equals("member"))){

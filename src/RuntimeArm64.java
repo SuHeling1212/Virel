@@ -245,7 +245,20 @@ final class RuntimeArm64 {
         Klass caller=currentClass;
         for(Field f:k.fields.values()){currentClass=f.owner;require(expr(f.initial),f.type,f.initial);ld(1,31,0);st(0,1,f.offset);}
         currentClass=caller;
-        pop(0);for(int i=count;i>=1;i--)pop(i);
+        pop(0);
+        if(count>=8){
+            push(0);
+            int bytes=((count-7)*8+15)&~15;
+            subi(31,31,bytes);checkStack();
+            for(int i=1;i<=count;i++){
+                ld(i<8?i:9,31,bytes+16*(count+1-i));
+                if(i>=8)st(9,31,8*(i-8));
+            }
+            call(methodUnit(init,args,n).label);
+            finishCall(bytes);pop(0);finishCall(16*count);
+            return k.type;
+        }
+        for(int i=count;i>=1;i--)pop(i);
         if(init!=null){Unit u=units.get(new Signature(init.key,args));if(u==null||u.result!=Ty.VOID)throw error(n,"unresolved or non-void constructor");push(0);call(u.label);pop(0);}
         return k.type;
     }
@@ -274,16 +287,16 @@ final class RuntimeArm64 {
         Method m=method(k,n.value(),count,currentClass,n);alive(0);push(0);
         List<Ty> args=new ArrayList<>();args.add(k.type);
         for(int i=1;i<n.children().size();i++){Ty t=expr(n.children().get(i));requireValue(t,n);args.add(t);push(0);}
-        for(int i=count;i>=0;i--)pop(i);alive(0);
+        int cleanup=prepareCall(count+1);alive(0);
         Unit base=methodUnit(m,args,n);
-        if(!m.exported){call(base.label);return base.result;}
+        if(!m.exported){call(base.label);finishCall(cleanup);return base.result;}
         // Closed-world dispatch uses the actual class tag.
         List<Klass> candidates=descendants(k);List<Unit> targets=new ArrayList<>();List<String> cases=new ArrayList<>();
         for(Klass c:candidates){Unit u=methodUnit(method(c,n.value(),count,currentClass,n),args,n);if(!assignable(u.result,base.result))throw error(n,"incompatible override return type");targets.add(u);cases.add(fresh("dispatch_case"));}
         String done=fresh("dispatch_end");ld(16,0,8);
         for(int i=0;i<cases.size();i++){imm(17,candidates.get(i).id);cmp(16,17);bc(EQ,cases.get(i));}
         branch("object_trap");
-        for(int i=0;i<cases.size();i++){label(cases.get(i));call(targets.get(i).label);branch(done);}label(done);return base.result;
+        for(int i=0;i<cases.size();i++){label(cases.get(i));call(targets.get(i).label);branch(done);}label(done);finishCall(cleanup);return base.result;
     }
     Method superTarget(Klass caller,Node n,int count){
         Klass base=superBase(caller,n);
@@ -298,8 +311,8 @@ final class RuntimeArm64 {
         int count=n.children().size()-1;Method m=superTarget(currentClass,n,count);
         Ty receiver=expr(n.children().get(0));alive(0);push(0);List<Ty> args=new ArrayList<>();args.add(receiver);
         for(int i=1;i<n.children().size();i++){Ty t=expr(n.children().get(i));requireValue(t,n);args.add(t);push(0);}
-        for(int i=count;i>=0;i--)pop(i);alive(0);
-        if(m==null)return Ty.VOID;Unit u=methodUnit(m,args,n);call(u.label);return u.result;
+        int cleanup=prepareCall(count+1);alive(0);
+        if(m==null)return Ty.VOID;Unit u=methodUnit(m,args,n);call(u.label);finishCall(cleanup);return u.result;
     }
     void capArity(Node n,String name,int count){
         boolean ok=switch(name){case "Memory.allocate"->count==1||count==2;case "Memory.sizeOf","device.get","hardware.register"->count==1;case "Memory.pageSize"->count==0;default->false;};
@@ -396,7 +409,7 @@ final class RuntimeArm64 {
         if(k.base==null&&(countTag(n,"supermethod")>0||countTag(n,"supermember")>0))throw error(n,"super requires a derived class");
         if(Set.of("destroy","exists","type").contains(n.value()))throw error(n,"reserved lifecycle method "+n.value());
         List<Node> ps=new ArrayList<>();ps.add(new Node("parameter","this",n.at(),List.of()));ps.addAll(n.children().subList(0,n.children().size()-1));
-        if(ps.size()>8)throw error(n,"method supports at most seven explicit arguments");
+        if(ps.size()>64)throw error(n,"method supports at most 63 explicit arguments");
         Set<String> names=new HashSet<>();for(Node p:ps)if(!names.add(p.value()))throw error(p,"duplicate method parameter");
         String local=n.value()+"/"+(ps.size()-1),key=k.key+"#"+local;
         if(!own.add(local))throw error(n,"duplicate method "+local);
@@ -667,11 +680,27 @@ final class RuntimeArm64 {
         if(functions.get(fn.functionKey).params.size()!=count)throw error(n,"wrong argument count for function value "+functionName(fn.functionKey));
         return fn.functionKey;
     }
+    // Arguments have already been evaluated left to right in 16-byte temporary slots.
+    // Keep those roots live while copying overflow words to an aligned outgoing area.
+    int prepareCall(int count) {
+        if(count<=8){
+            for(int i=count-1;i>=0;i--)pop(i);
+            return 0;
+        }
+        int bytes=((count-8)*8+15)&~15;
+        subi(31,31,bytes);checkStack();
+        for(int i=0;i<count;i++){
+            ld(i<8?i:9,31,bytes+16*(count-1-i));
+            if(i>=8)st(9,31,8*(i-8));
+        }
+        return bytes+16*count;
+    }
+    void finishCall(int bytes){if(bytes>0)addi(31,31,bytes);}
     Ty invokeValue(Node n){
         Ty fn=expr(n.children().get(0));int count=n.children().size()-1;String key=functionTarget(fn,count,n);
         List<Ty> args=new ArrayList<>();for(int i=1;i<=count;i++){Ty t=expr(n.children().get(i));requireValue(t,n);args.add(t);push(0);}
         Unit u=units.get(new Signature(key,args));if(u==null||u.result==Ty.UNKNOWN)throw error(n,"unresolved function value specialization");
-        for(int i=count-1;i>=0;i--)pop(i);call(u.label);return u.result;
+        int cleanup=prepareCall(count);call(u.label);finishCall(cleanup);return u.result;
     }
     Ty invoke(Node n){
         String name=a.path(n.children().get(0));int count=n.children().size()-1;
@@ -711,7 +740,7 @@ final class RuntimeArm64 {
         for(int i=1;i<n.children().size();i++){Ty t=expr(n.children().get(i));requireValue(t,n.children().get(i));args.add(t);push(0);}
         Unit u=units.get(new Signature(name+"/"+count,args));
         if(u==null||u.result==Ty.UNKNOWN)throw error(n,"unresolved specialization: "+name+args);
-        for(int i=count-1;i>=0;i--)pop(i);call(u.label);return u.result;
+        int cleanup=prepareCall(count);call(u.label);finishCall(cleanup);return u.result;
     }
     void schedule(Unit u){if(queued.add(u))pending.addLast(u);}
     Unit specialize(String key,List<Ty> args,Node site){
@@ -937,7 +966,7 @@ final class RuntimeArm64 {
         Function f=u.function;Node body=u.body;
         if(u.result!=Ty.VOID&&!returns(body))throw error(f.node,"function lacks explicit value return on all paths");
         String ret=fresh("ret");reset(ret);expectedReturn=u.result;currentClass=f.owner;label(u.label);prologue();
-        for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());st(i,29,slot(p.value(),p));}
+        for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8)ld(9,29,FRAME+16+(i-8)*8);st(i<8?i:9,29,slot(p.value(),p));}
         statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);epilogue();
     }
     // A block has [byte size, allocation state, payload...].
@@ -1720,7 +1749,7 @@ final class RuntimeArm64 {
         if(!mmuProbe.isEmpty()){text("Virel MMU probe unexpectedly returned\r\n");branch("halt");}
     }
     byte[] image(Node program){
-        for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(n.tag().equals("const")){if(consts.containsKey(n.value()))throw error(n,"duplicate constant");consts.put(n.value(),a.evaluate(n.children().get(0)));}else if(n.tag().equals("func")){List<Node> ps=n.children().subList(0,n.children().size()-1);if(ps.size()>8)throw error(n,"up to eight arguments supported");Set<String> names=new HashSet<>();for(Node p:ps)if(!names.add(p.value()))throw error(p,"duplicate parameter");String key=n.value()+"/"+ps.size();if(functions.putIfAbsent(key,new Function(n,List.copyOf(ps),null,false))!=null)throw error(n,"duplicate function "+key);}}
+        for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(n.tag().equals("const")){if(consts.containsKey(n.value()))throw error(n,"duplicate constant");consts.put(n.value(),a.evaluate(n.children().get(0)));}else if(n.tag().equals("func")){List<Node> ps=n.children().subList(0,n.children().size()-1);if(ps.size()>64)throw error(n,"up to 64 arguments supported");Set<String> names=new HashSet<>();for(Node p:ps)if(!names.add(p.value()))throw error(p,"duplicate parameter");String key=n.value()+"/"+ps.size();if(functions.putIfAbsent(key,new Function(n,List.copyOf(ps),null,false))!=null)throw error(n,"duplicate function "+key);}}
         registerClasses(program);
         for(Function f:functions.values())shapeCheck(f.node.children().get(f.node.children().size()-1));
         infer(program);
