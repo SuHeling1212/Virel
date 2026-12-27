@@ -21,6 +21,11 @@ jobs:
       - name: Record environment and run language and instruction tests
         run: |
           set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_21_X64:?Java 21 required}"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          javac -version | grep -E "^javac 21([.]|$)"
           java -version
           python3 --version
           git rev-parse HEAD
@@ -36,3 +41,5 @@ jobs:
         run: ./tests/qemu.sh
       - name: Real ARM64 hardware MMU permission and boot validation
         run: VIREL_QEMU_MMU=on ./tests/qemu.sh
+      - name: Differential and sustained guest ticks
+        run: python3 tests/sustained.py
