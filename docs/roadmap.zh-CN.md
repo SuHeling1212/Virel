@@ -127,3 +127,33 @@ QEMU 10.0.13 使用 icount shift=0，读取 CNTVCT_EL0 差值。每级预热一�
 - VIREL_CROSS_CC=aarch64-linux-gnu-gcc-14 python3 tests/crosscheck.py 在每个优化等级用 64 组输入检查分支、余数、循环与数值一致性。Python 提供宿主参考答案，Virel 和 GCC 编译的函数在同一个 ARM64 QEMU 镜像内运行。
 - 10000 轮整数递推的 QEMU icount 计时，O0/O1 为 257200，O2/O3 为 222825，GCC 14 -O2 为 8757。含调用及表示转换开销，GCC 使用无符号机器字，Virel 使用通用精确数值。宿主 Python 纳秒与虚拟计数器不可直接比较。没有实板性能结论。
 - OPT1–2 独立局部变量自增丢弃旧值。O2 起对非负紧凑整数与正整数字面量取余，采用 2 的幂掩码或高位乘法加一次校正。tests/exact_mod.sh 对照 Python 整数结果，除法与有理数语义不变。
+
+## OPT3 取余循环的范围证明与机器码复测
+
+O2/O3 对纯整数递推循环生成快速版本。识别形如 while i<n 的循环，循环体先更新一个状态变量再将 i 加一。更新式允许非负整数字面量、状态、下标、加法、常数乘法和共同的正整数模数。允许按状态或下标的奇偶性选择两组系数。含调用、别名冲突、非线性或不能证明范围的形式沿用通用代码。
+
+- 入口验证三个数均为非负紧凑整数且小于 2^30。递推结果小于模数，模数不超过 2^30。下标更新后不大于上界。每个中间表达式的最大值使用 BigInteger 推导，限制在 2^62−1 以内。退出时恢复栈中的带标签整数。入口验证失败走原始循环。
+- 对非负 x < 2^64 与正除数 d ≥ 2，编译时用整数除法求 m = floor(2^64 / d)。UMULH 得到 q = floor(x*m / 2^64)。由 x/d − 1 < x*m / 2^64 ≤ x/d 可知 q 至多偏小 1。MSUB 计算 r = x − q*d，无下溢。SUBS/CSEL 在 r ≥ d 时才取 r−d，结果精确。2 的幂走掩码。未改动 / 的精确有理数语义。
+- tests/exact_mod.sh 验证 242 组取余及后置自增返回值。tests/mod_loop.sh 验证不同系数、边界、负值、分数、大整数、别名、溢出回退和异常。两项已接入 MMU 开启的 QEMU 套件。
+
+复测命令（根目录，QEMU 在 PATH 中）
+
+    VIREL_CLANG=clang-19 python3 tests/crosscheck.py
+    VIREL_CROSS_CC=aarch64-linux-gnu-gcc-14 python3 tests/crosscheck.py
+
+Clang 19.1.7 使用 aarch64-none-elf -O3。QEMU 10.0.13，Cortex-A57，icount shift=0。输入 101，迭代 10000 次，结果 23860。与 Clang 同镜像测得 Virel O3 从 222824 降至 7508，Clang 为 10008。与 GCC 14 -O2 同镜像测得 7508 和 8756。两种 C 参考使用无符号 64 位，所测值不会溢出。上述是单项指令计时，包含调用与读表开销，不代表真机速度。Clang 对照镜像从 61868 增至 62204 字节，包含回退代码。
+
+本次反汇编中的热循环（指令字，省略入口及退出）
+
+    f240001f  tst   x0,#1
+    9a8800ab  csel  x11,x5,x8,eq
+    9a8a00ed  csel  x13,x7,x10,eq
+    9b0b3400  madd  x0,x0,x11,x13
+    8b010000  add   x0,x0,x1
+    9bc47c0e  umulh x14,x0,x4
+    9b0381c0  msub  x0,x14,x3,x0
+    eb03000f  subs  x15,x0,x3
+    9a8021e0  csel  x0,x15,x0,hs
+    91000421  add   x1,x1,#1
+    eb02003f  cmp   x1,x2
+    54fffea3  b.lo  loop

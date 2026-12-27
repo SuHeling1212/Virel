@@ -81,14 +81,17 @@ with tempfile.TemporaryDirectory() as tmp:
     src,obj,entry,image=[root/n for n in ('step.c','step.o','main.vir','main.elf')]
     entry.write_text(V)
     src.write_text(C)
-    subprocess.run([os.environ.get('VIREL_CROSS_CC','aarch64-linux-gnu-gcc'),'-c','-O2',
+    clang=os.environ.get('VIREL_CLANG')
+    compiler=[clang,'--target=aarch64-none-elf','-O3'] if clang else [os.environ.get('VIREL_CROSS_CC','aarch64-linux-gnu-gcc'),'-O2']
+    subprocess.run([*compiler,'-c',
                     '-ffreestanding','-mgeneral-regs-only','-fno-asynchronous-unwind-tables',
                     '-fno-unwind-tables','-fno-stack-protector',src,'-o',obj],check=True)
     for level in range(4):
         subprocess.run(['./virelc','--target','arm64-virt-runtime',entry,'-o',image,
                         '--mmu','on','--allow-hardware','counter','--native-object',obj,
                         '--opt-level',str(level)],check=True,timeout=60,stdout=subprocess.DEVNULL)
-        print('O',level,'64 cases passed. Guest ticks [Virel, GCC -O2]',run(image))
+        ticks=run(image)
+        print(f'O{level} 64 cases passed. Guest ticks [Virel, {compiler[0]} {compiler[-1]}]',ticks)
     host=[]
     for _ in range(11):
         start=time.perf_counter_ns()

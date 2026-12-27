@@ -167,3 +167,7 @@ if [ "${VIREL_QEMU_MMU:-off}" = on ]; then
 fi
 if [ "${VIREL_QEMU_MMU:-off}" = on ]; then ./tests/tasks.sh; fi
 check arm64-virt-runtime examples/loops/kernel.vir '5050\n0\n10201/2\n0' 1048576 3
+if [ "${VIREL_QEMU_MMU:-off}" = on ]; then
+    ./tests/exact_mod.sh
+    ./tests/mod_loop.sh
+fi

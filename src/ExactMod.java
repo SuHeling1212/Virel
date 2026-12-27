@@ -13,7 +13,7 @@ final class ExactMod {
     static void reduce(RuntimeArm64 a,int x,int d,int m,int tmp,int diff){
         a.emit(0x9bc07c00|(m<<16)|(x<<5)|tmp); // UMULH
         a.msub(x,tmp,d,x);
-        a.sub(diff,x,d);a.cmp(x,d);
+        a.emit(0xeb000000|(d<<16)|(x<<5)|diff); // SUBS sets unsigned no-borrow
         select(a,x,diff,x,RuntimeArm64.HS);
     }
     static void tagged(RuntimeArm64 a,long d){
