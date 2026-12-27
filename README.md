@@ -298,3 +298,14 @@ A visible unambiguous named function can be used as a value (`f=inc`); an overlo
 `array.map(a,f)` applies a unary named function once per source element, in order, producing an inferred homogeneous result array; `array.filter(a,f)` requires a boolean callback and preserves matching elements and order. Both use a snapshot of the array value and preserve referenced object identity, GC roots and lifecycle checks.
 
 Current function-value types carry one statically known declaration; bindings and homogeneous collections cannot mix different target declarations. There are no capturing closures, dynamic target unions, method-reference syntax or first-class built-in references yet. Overload selection syntax is a bootstrap design choice while these features evolve.
+
+## P3p: native console input and byte output
+
+```sh
+./virelc --target arm64-virt-runtime examples/console/kernel.vir -o build/console.elf --allow-hardware uart0
+./tests/console.sh
+```
+
+`io.readKey()` blocks for one UTF-8 Unicode scalar and returns a string; an escape key is a single scalar, not an interpreted terminal key sequence. `io.readLine()` reads without echo up to LF or CR, treating a following LF as part of CRLF on the next line read. Its checked byte buffer grows dynamically within the heap limit. `io.read(n)` returns exactly n raw byte numbers (zero is valid). `io.write(s)` writes UTF-8 text, and `io.write(bytes)` validates the complete number array before sending any raw bytes, without appending a newline. Raw input and readKey clear the pending CRLF state; they read the next physical byte(s). UART objects additionally expose `.receive()` for one raw byte, with normal capability and lifetime checks.
+
+The ordinary console uses the board's PL011 without requiring a driver capability; direct UART object access still requires `--allow-hardware uart0`. There is no EOF, timeout, line editing, echo, interrupt-driven input, or process-local terminal yet. Hardware receive errors, invalid UTF-8 and out-of-bounds sizes trap. The tracer and interactive QEMU test send actual byte sequences and verify Unicode, long lines, CRLF, and raw input/output.

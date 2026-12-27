@@ -4,7 +4,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
-expected='true\nUART { name: uart0, func read, func write }\nA\ntrue\nfalse\ntrue\nfalse\nHardwareRegister { name: CNTVCT_EL0, func read }\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue'
+expected='true\nUART { name: uart0, func read, func write, func receive }\nA\ntrue\nfalse\ntrue\nfalse\nHardwareRegister { name: CNTVCT_EL0, func read }\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue'
 check() {
     ./virelc --target arm64-virt-runtime "$1" -o "$TMP/kernel.elf" --heap-bytes 4096 --allow-hardware uart0,counter
     python3 tests/check_elf.py "$TMP/kernel.elf" "$2"

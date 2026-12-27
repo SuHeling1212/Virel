@@ -1,0 +1,6 @@
+io.println("READY")
+a=io.readLine()
+io.println(#a)
+io.println(a[0])
+io.println(a[#a-1])
+io.println(io.readLine()=="")

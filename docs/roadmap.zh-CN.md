@@ -45,3 +45,4 @@
 - P3n（P3 部分）：原生 string.split/join/replace/trim/upper/lower/encode/decode，Unicode 标量匹配、非重叠替换、White_Space、按 JDK Unicode 数据编译的单码点大小写树、严格 UTF-8 编解码及 NUL/辅助平面保持。8 组 Python 编码与替换 oracle、4 KiB GC 压力、16 项运行 trap、6 项编译拒绝；实际 ARM64 QEMU 正例/随机对照/非法编码 trap。完整上下文大小写、其他编码及近似数值等仍待定。
 - P5a（P5 部分）：可选 EL1 真正的 stage-1 MMU、4 KiB 粒度/39 位低 VA、硬件 W^X、栈保护区、固定 UART device page、未映射空洞及异常向量诊断。真实 QEMU 检查 guard 读取 EC=37/FSC=7、代码写入 EC=37/FSC=14、未映射读取 EC=37/FSC=6、堆执行 EC=33/FSC=14；80 层跨页递归与跨页内存区域读写，全部 ARM64 QEMU 回归在 MMU on/off 两种模式执行。默认暂 off，单内核地址空间尚无 EL0/进程隔离与动态页表或中断恢复。
 - P3o（P3 部分）：命名函数一等值、function(name,arity) 显式重载、通过变量/表达式调用、参数/返回/类字段/同质集合及真实函数名输出、声明身份比较；静态回调特化 array.map/filter，保持求值顺序、原数组快照和对象身份。4 KiB GC 压力、回调旧对象 trap、10 项编译拒绝、跨模块引用、QEMU MMU on/off 正例与负例。单声明函数类型，闭包、动态目标联合和一般函数对象待实现。
+- P3p（P3/P5 部分）：原生 UTF-8 控制台 readKey/readLine、可增长受检行缓冲区、原始定长 read、预验证 write 字节数组及 UART.receive；CR/LF/CRLF、Unicode 辅助平面、原始 ESC、零长度、4 KiB 堆长行、五项运行期 trap 与五项编译拒绝；独立 tracer 及交互 QEMU 正例。阻塞轮询，未实现 EOF/超时、行编辑、中断及进程级终端。

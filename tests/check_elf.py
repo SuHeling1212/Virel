@@ -1,5 +1,6 @@
 """Small independent instruction-subset tracer, not QEMU or real hardware."""
 import os, struct, sys
+from collections import deque
 from pathlib import Path
 
 def signed(x,bits=64):
@@ -17,6 +18,7 @@ def trace(path):
     assert off%align==va%align and off+filesz<=len(b)
     reg=[0]*31; sp=0; pc=entry; output=bytearray(); mmio={}; stack={}; wait_reads=0
     nzcv=[False]*4; first_byte_store=True
+    rx=deque(bytes.fromhex(os.environ.get("VIREL_TRACE_INPUT_HEX","")))
     def read(r,stackreg=False): return (sp if stackreg else 0) if r==31 else reg[r]
     def write(r,v,stackreg=False):
         nonlocal sp
@@ -55,8 +57,12 @@ def trace(path):
                 assert mmio[0x09000030]&0x101==0x101;output.append(v&255)
             else: mmio[addr]=v
         elif w&0xffc00000==0xb9400000: # LDR W MMIO
-            assert read(rn,True)+4*((w>>10)&0xfff)==0x09000018
-            write(rd,0x20 if wait_reads%2==0 else 0);wait_reads+=1
+            addr=read(rn,True)+4*((w>>10)&0xfff)
+            if addr==0x09000018:
+                write(rd,(0x20 if wait_reads%2==0 else 0)|(0 if rx else 0x10));wait_reads+=1
+            elif addr==0x09000000:
+                assert rx,"UART receive without input";write(rd,rx.popleft())
+            else: raise AssertionError(("unsupported MMIO read",hex(addr)))
         elif (w&0xffc00000) in (0xf9000000,0xf9400000): # STR/LDR X stack
             addr=read(rn,True)+8*((w>>10)&0xfff);assert (0x40f00000<=addr<0x41000000 or 0x42000000<=addr<0x43040000 or 0x44000000<=addr<0x44800000) and addr%8==0,hex(addr)
             if w&0xffc00000==0xf9000000: stack[addr]=read(rd)
