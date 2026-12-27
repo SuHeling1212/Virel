@@ -1,0 +1,28 @@
+func deep(n) {
+    if n==0 { throw "故障" }; if n<0 { return 0 }
+    return n+deep(n-1)
+}
+func guarded(n) {
+    try {
+        if n==0 { return "ok" }
+        deep(n)
+        return "unexpected"
+    } catch e {
+        return "caught "+e
+    }
+}
+io.println(guarded(0))
+io.println(guarded(12))
+try {
+    try { throw "inner" } catch e { throw e+"!" }
+} catch outer { io.println(outer) }
+i=0
+while true {
+    try {
+        i++
+        if i<100 { continue }
+        break
+    } catch fail { io.println(fail) }
+}
+try { throw "done" } catch e { io.println(e) }
+io.println(i)

@@ -137,7 +137,47 @@ final class RuntimeArm64 {
     final ArrayDeque<Unit> pending=new ArrayDeque<>();final Set<Unit> queued=new HashSet<>();
     int inferenceBudget=500_000;
     Ty expectedReturn;
-    record Loop(String exit,String next){}
+    record Loop(String exit,String next,int depth){}
+    int handlerDepth;
+    static final long HANDLER=STACK_TOP-48;
+    void leaveHandlers(int depth){
+        for(int i=depth;i<handlerDepth;i++){
+            imm(9,HANDLER);ld(10,31,0);st(10,9,0);addi(31,31,96);
+        }
+    }
+    void emitTry(Node n){
+        String body=fresh("protected"),done=fresh("handled");
+        Set<String> before=new LinkedHashSet<>(assigned);
+        call("install_handler");
+        branch(body);
+        // The unwinder resumes here with the thrown string in x0.
+        bind(n.value(),Ty.STRING,n);
+        statement(n.children().get(1));
+        Set<String> caught=assigned;
+        branch(done);
+        label(body);
+        assigned=before;
+        handlerDepth++;
+        statement(n.children().get(0));
+        leaveHandlers(handlerDepth-1);
+        handlerDepth--;
+        assigned.retainAll(caught);
+        label(done);
+    }
+    void exceptionRuntime(){
+        // [previous handler, catch PC, frame pointer, x19..x27]. x28 is the live heap cursor.
+        label("install_handler");
+        subi(31,31,96);checkStack();
+        imm(9,HANDLER);ld(10,9,0);st(10,31,0);
+        addi(10,30,4);st(10,31,8);st(29,31,16);
+        for(int r=19;r<=27;r++)st(r,31,24+(r-19)*8);
+        mov(10,31);st(10,9,0);emit(0xd65f03c0);
+        label("raise_string");imm(9,HANDLER);ld(10,9,0);zeroCmp(10);bc(EQ,"uncaught");
+        mov(31,10);ld(11,31,0);st(11,9,0);ld(30,31,8);ld(29,31,16);
+        for(int r=19;r<=27;r++)ld(r,31,24+(r-19)*8);
+        addi(31,31,96);emit(0xd65f03c0);
+        label("uncaught");push(0);text("Virel uncaught: ");pop(0);call("printstring");text("\r\n");branch("halt");
+    }
     final Arm64 a=new Arm64(); final Map<String,Integer> labels=new LinkedHashMap<>(); final List<Fix> fixes=new ArrayList<>();
     final Map<String,Function> functions=new LinkedHashMap<>(); final Map<String,Object> consts=a.constants;
     final ArrayDeque<Loop> loops=new ArrayDeque<>();
@@ -530,7 +570,7 @@ final class RuntimeArm64 {
         imm(0,0);bind(i,Ty.INT,n);Set<String> before=new LinkedHashSet<>(assigned);
         label(start);load(arr,n);ld(2,0,0);load(i,n);cmp(0,2);bc(HS,exit);
         mov(1,0);load(arr,n);call("array_get");if(seq==Ty.STRING)call("string_from_cp");bind(n.value(),element,n);
-        loops.push(new Loop(exit,step));statement(n.children().get(1));loops.pop();
+        loops.push(new Loop(exit,step,handlerDepth));statement(n.children().get(1));loops.pop();
         label(step);assigned=new LinkedHashSet<>(before);load(i,n);addi(0,0,1);bind(i,Ty.INT,n);branch(start);
         label(exit);assigned=before;assigned.remove(arr);assigned.remove(i);
     }
@@ -871,6 +911,8 @@ final class RuntimeArm64 {
                 case "for"->{stmt(n.children().get(0));expression(n.children().get(1));stmt(n.children().get(3));stmt(n.children().get(2));}
                 case "foreach"->{Ty seq=expression(n.children().get(0));put(n.value(),elementType(seq,n),n);stmt(n.children().get(1));}
                 case "return"->{if(owner.function==null)throw error(n,"return outside function");Ty t=n.children().isEmpty()?Ty.VOID:expression(n.children().get(0));if(!n.children().isEmpty()&&t==Ty.VOID)throw error(n,"cannot return a void expression");result=merge(result,t,n,"return types");}
+                case "try"->{put(n.value(),Ty.STRING,n);stmt(n.children().get(0));stmt(n.children().get(1));}
+                case "throw"->{checkKnown(expression(n.children().get(0)),Ty.STRING,n);}
                 case "break","continue","empty"->{}
                 default->throw error(n,"native statement not implemented: "+n.tag());
             }
@@ -893,7 +935,7 @@ final class RuntimeArm64 {
             else if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
             for(int i=1;i<n.children().size();i++)shapeCheck(n.children().get(i));return;
         }
-        if(!Set.of("block","assign","expression","if","while","for","foreach","return","break","continue","empty","number","boolean","string","name","array","map","entry","index","unary","postfix","binary","member","methodcall","new","supermember","supermethod","supercall","funcref","emptyobjects","typednull","null","valuecall").contains(n.tag()))
+        if(!Set.of("block","assign","expression","if","while","for","foreach","return","break","continue","empty","number","boolean","string","name","array","map","entry","index","unary","postfix","binary","member","methodcall","new","supermember","supermethod","supercall","funcref","emptyobjects","typednull","null","try","throw","valuecall").contains(n.tag()))
             throw error(n,"native node not implemented: "+n.tag());
         for(Node c:n.children())shapeCheck(c);
     }
@@ -964,15 +1006,17 @@ final class RuntimeArm64 {
         case "assign"->{Node l=n.children().get(0),r=n.children().get(1);if(l.tag().equals("index")){indexAssign(n,l,r);break;}if(l.tag().equals("member")||l.tag().equals("supermember")){fieldAssign(n,l,r);break;}if(!l.tag().equals("name"))throw error(l,"assignment requires a local variable or array element");Ty t;if(n.value().equals("="))t=expr(r);else{Ty old=load(l.value(),l);push(0);Ty next=expr(r);pop(1);t=bop(n.value().substring(0,1),old,next,n);}bind(l.value(),t,l);}
         case "expression"->{Node x=n.children().get(0);if(x.tag().equals("call"))callStatement(x);else expr(x);}
         case "if"->{require(expr(n.children().get(0)),Ty.BOOL,n);String no=fresh("else"),end=fresh("ifend");zeroCmp(0);bc(EQ,no);Set<String> before=new LinkedHashSet<>(assigned);statement(n.children().get(1));Set<String> yes=new LinkedHashSet<>(assigned);branch(end);label(no);assigned=new LinkedHashSet<>(before);if(n.children().size()>2)statement(n.children().get(2));assigned.retainAll(yes);label(end);}
-        case "while"->{String start=fresh("while"),exit=fresh("exit");Set<String> before=new LinkedHashSet<>(assigned);label(start);require(expr(n.children().get(0)),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);loops.push(new Loop(exit,start));statement(n.children().get(1));loops.pop();branch(start);label(exit);assigned=before;}
-        case "for"->{statement(n.children().get(0));Set<String> before=new LinkedHashSet<>(assigned);String start=fresh("for"),step=fresh("step"),exit=fresh("exit");label(start);require(expr(n.children().get(1)),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);loops.push(new Loop(exit,step));statement(n.children().get(3));loops.pop();label(step);assigned=new LinkedHashSet<>(before);statement(n.children().get(2));branch(start);label(exit);assigned=before;}
+        case "while"->{String start=fresh("while"),exit=fresh("exit");Set<String> before=new LinkedHashSet<>(assigned);label(start);require(expr(n.children().get(0)),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);loops.push(new Loop(exit,start,handlerDepth));statement(n.children().get(1));loops.pop();branch(start);label(exit);assigned=before;}
+        case "for"->{statement(n.children().get(0));Set<String> before=new LinkedHashSet<>(assigned);String start=fresh("for"),step=fresh("step"),exit=fresh("exit");label(start);require(expr(n.children().get(1)),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);loops.push(new Loop(exit,step,handlerDepth));statement(n.children().get(3));loops.pop();label(step);assigned=new LinkedHashSet<>(before);statement(n.children().get(2));branch(start);label(exit);assigned=before;}
         case "foreach"->foreach(n);
-        case "break","continue"->{if(loops.isEmpty())throw error(n,"loop control outside loop");branch(n.tag().equals("break")?loops.peek().exit:loops.peek().next);}
-        case "return"->{if(returnLabel==null)throw error(n,"return outside function");if(n.children().isEmpty())require(Ty.VOID,expectedReturn,n);else{Ty t=expr(n.children().get(0));requireValue(t,n);require(t,expectedReturn,n);}branch(returnLabel);}
+        case "try"->emitTry(n);
+        case "throw"->{require(expr(n.children().get(0)),Ty.STRING,n);branch("raise_string");}
+        case "break","continue"->{if(loops.isEmpty())throw error(n,"loop control outside loop");leaveHandlers(loops.peek().depth);branch(n.tag().equals("break")?loops.peek().exit:loops.peek().next);}
+        case "return"->{if(returnLabel==null)throw error(n,"return outside function");if(n.children().isEmpty())require(Ty.VOID,expectedReturn,n);else{Ty t=expr(n.children().get(0));requireValue(t,n);require(t,expectedReturn,n);}leaveHandlers(0);branch(returnLabel);}
         case "empty"->{}
         default->throw error(n,"P2b native statement not implemented: "+n.tag());
     }}
-    boolean returns(Node n){if(n.tag().equals("return"))return true;if(n.tag().equals("block")){for(Node c:n.children())if(returns(c))return true;}return n.tag().equals("if")&&n.children().size()==3&&returns(n.children().get(1))&&returns(n.children().get(2));}
+    boolean returns(Node n){if(n.tag().equals("throw"))return true;if(n.tag().equals("try"))return returns(n.children().get(0))&&returns(n.children().get(1));if(n.tag().equals("return"))return true;if(n.tag().equals("block")){for(Node c:n.children())if(returns(c))return true;}return n.tag().equals("if")&&n.children().size()==3&&returns(n.children().get(1))&&returns(n.children().get(2));}
     void function(Unit u){
         Function f=u.function;Node body=u.body;
         if(u.result!=Ty.VOID&&!returns(body))throw error(f.node,"function lacks explicit value return on all paths");
@@ -1705,7 +1749,7 @@ final class RuntimeArm64 {
         label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
         // Signed decimal formatting, unsigned absolute magnitude; handles Long.MIN_VALUE.
         label("printnum");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"print_big_num");emit(0x9341fc00);label("print_raw");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
-        arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();hardwareRuntime();coreRuntime();arrayLibraryRuntime();textLibraryRuntime();ioRuntime();if(mmuEnabled)mmuRuntime();
+        exceptionRuntime();arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();hardwareRuntime();coreRuntime();arrayLibraryRuntime();textLibraryRuntime();ioRuntime();if(mmuEnabled)mmuRuntime();
         label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
     }
     void mmuVectors(){
@@ -1780,7 +1824,7 @@ final class RuntimeArm64 {
         for(Function f:functions.values())shapeCheck(f.node.children().get(f.node.children().size()-1));
         infer(program);
         if(mmuEnabled)mmuVectors();
-        imm(16,STACK_TOP-32);mov(31,16);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);
+        imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);
         if(mmuEnabled){call("mmu_enable");mmuProbe();}
         reset(null);prologue();for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(!Set.of("func","const","class").contains(n.tag()))statement(n);}branch("halt");for(Unit u:units.values())function(u);runtime();resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
     }

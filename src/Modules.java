@@ -68,7 +68,7 @@ final class Modules {
     void variables(Node n,Set<String> out){
         if(Set.of("func","class","namespace","const").contains(n.tag()))return;
         if(n.tag().equals("assign")&&n.children().get(0).tag().equals("name"))out.add(n.children().get(0).value());
-        if(n.tag().equals("foreach"))out.add(n.value());
+        if(n.tag().equals("foreach")||n.tag().equals("try"))out.add(n.value());
         for(Node c:n.children())variables(c,out);
     }
     Symbol lookup(Module m,String scope,String key,Node at){
@@ -145,7 +145,7 @@ final class Modules {
             if(top&&n.tag().equals("name"))return name(n,m.prefix+p);
         }
         if(n.tag().equals("foreach")&&!locals.contains(n.value())&&lookup(m,scope,n.value(),n)!=null)throw fail(n,"foreach binding collides with constant");
-        return node(n,top&&n.tag().equals("foreach")?m.prefix+n.value():n.value(),n.children().stream().map(c->rewrite(m,c,scope,locals,top)).toList());
+        return node(n,top&&(n.tag().equals("foreach")||n.tag().equals("try"))?m.prefix+n.value():n.value(),n.children().stream().map(c->rewrite(m,c,scope,locals,top)).toList());
     }
     Node functionDefinition(Module m,Node n,String scope,String name,boolean method){
         List<Node> c=new ArrayList<>(n.children().subList(0,n.children().size()-1));

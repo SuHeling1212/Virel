@@ -174,3 +174,6 @@ check arm64-virt-runtime examples/scalar/kernel.vir '50\n2' 4096 3
 check arm64-virt-runtime examples/nullable/kernel.vir 'Node { next: null, value: 0 }\nfalse\nnull\ntrue\n12\nnull\n[null, Node { next: null, value: 12 }]\ntrue\nfalse\nfalse' 4096
 echo 'class C { x=1 }; n=null(C); io.println(n.x)' > "$TMP/null.vir"
 check arm64-virt-runtime "$TMP/null.vir" 'Virel trap: null object reference'
+check arm64-virt-runtime examples/exceptions/kernel.vir 'ok\ncaught 故障\ninner!\ndone\n100' 4096
+echo 'try { throw "first" } catch e { throw e+"!" }' >"$TMP/rethrow.vir"
+check arm64-virt-runtime "$TMP/rethrow.vir" 'Virel uncaught: first!'

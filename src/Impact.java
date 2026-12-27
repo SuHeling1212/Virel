@@ -71,6 +71,8 @@ final class Impact {
             case "program","block"->{for(Node c:n.children())stmt(c,scope,ctrl);}
             case "expression"->expr(n.children().get(0),scope,ctrl);
             case "assign"->{String v=expr(n.children().get(1),scope,ctrl);write(n.children().get(0),scope,v,ctrl,!n.value().equals("="));}
+            case "throw"->{edge(expr(n.children().get(0),scope,ctrl),effects(scope));edge(ctrl,effects(scope));}
+            case "try"->{stmt(n.children().get(0),scope,ctrl);String caught=var(scope,n.value());external(caught);edge(ctrl,caught);stmt(n.children().get(1),scope,caught);}
             case "return"->{edge(ctrl,ret(scope));if(!n.children().isEmpty())edge(expr(n.children().get(0),scope,ctrl),ret(scope));}
             case "if","while"->{String c=point(scope,n,"branch-control");edge(ctrl,c);edge(expr(n.children().get(0),scope,ctrl),c);for(int i=1;i<n.children().size();i++)stmt(n.children().get(i),scope,c);}
             case "for"->{stmt(n.children().get(0),scope,ctrl);String c=point(scope,n,"loop-control");edge(ctrl,c);edge(expr(n.children().get(1),scope,ctrl),c);stmt(n.children().get(3),scope,c);stmt(n.children().get(2),scope,c);}
