@@ -1,0 +1,20 @@
+class Point { x=0; y=0 }
+func sum(n) {
+    p=new Point()
+    p.x=n
+    p.y=4
+    i=0
+    while i<5 {
+        p.y++
+        i++
+    }
+    return p.x+p.y
+}
+func share() {
+    p=new Point()
+    a=p
+    a.x=7
+    return p
+}
+io.println(sum(33))
+io.println(share())

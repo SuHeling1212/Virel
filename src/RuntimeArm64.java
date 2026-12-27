@@ -1924,17 +1924,20 @@ final class RuntimeArm64 {
         byte[] checked=emitImage(program);
         if(optLevel!=3 || optBudget==0)return checked;
         ScalarPass pass=new ScalarPass(this);
-        Node optimized=pass.optimize(program);
+        EscapePass escape=new EscapePass(this);
+        Node optimized=pass.optimize(escape.optimize(program));
         FlowIR ir=new FlowIR(this);
         optimized=ir.optimize(optimized);
         if(optimized==program)return checked;
         RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget);
         next.mmuEnabled=mmuEnabled;
         next.mmuProbe=mmuProbe;
-        byte[] candidate=next.emitImage(optimized);
+        byte[] candidate;
+        try{candidate=next.emitImage(optimized);}
+        catch(Diagnostic unsupported){return checked;}
         optBudget=next.optBudget;
         if(candidate.length>=checked.length)return checked;
-        System.out.println("Flow IR "+ir.stats());
+        System.out.println("Flow IR "+ir.stats()+", scalar objects="+escape.replaced);
         System.out.println("O3 propagated="+pass.propagated+", eliminated="+pass.removed+", specialized="+pass.calls+", scalar fields="+pass.scalars);
         return candidate;
     }

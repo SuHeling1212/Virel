@@ -182,3 +182,4 @@ check arm64-virt-runtime examples/transcendental/kernel.vir 'true\ntrue\ntrue\nt
 math_expected=$(python3 tests/math_oracle.py "$TMP/math.vir")
 check arm64-virt-runtime "$TMP/math.vir" "$math_expected" 1048576
 check arm64-virt-runtime examples/flow/kernel.vir '[42, 6]\n[42, 2]' 4096 3
+check arm64-virt-runtime examples/escape/kernel.vir '42\nPoint { x: 7, y: 0 }' 4096 3

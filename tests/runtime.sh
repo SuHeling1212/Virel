@@ -111,3 +111,4 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 python3 tests/incremental.py
 ./tests/closures.sh
 ./tests/flow.sh
+./tests/escape.sh
