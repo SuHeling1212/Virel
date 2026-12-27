@@ -92,9 +92,16 @@ with tempfile.TemporaryDirectory() as tmp:
                         '--opt-level',str(level)],check=True,timeout=60,stdout=subprocess.DEVNULL)
         ticks=run(image)
         print(f'O{level} 64 cases passed. Guest ticks [Virel, {compiler[0]} {compiler[-1]}]',ticks)
+    output=subprocess.check_output(['java','tests/StepOracle.java',*[f'{x},{n}' for x,n in cases]],
+                                   text=True,timeout=30)
+    results=list(map(int,output.splitlines()))
+    assert results[:-3]==[reference(x,n) for x,n in cases]
+    assert results[-3]==reference(101,10000)
+    print("Java host median/max ns (not guest ticks)",*results[-2:])
     host=[]
     for _ in range(11):
         start=time.perf_counter_ns()
-        reference(101,10000)
+        value=reference(101,10000)
         host.append(time.perf_counter_ns()-start)
-    print('Python host median ns (not guest ticks)',statistics.median(host))
+        assert value==results[-3]
+    print('Python host median/max ns (not guest ticks)',statistics.median(host),max(host))

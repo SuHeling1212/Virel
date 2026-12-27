@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-arm llvm-19
+          sudo apt-get install -y --no-install-recommends qemu-system-arm llvm-19 clang-19
           dpkg-query -W qemu-system-arm
           qemu-system-aarch64 --version
           opt-19 --version
@@ -56,3 +56,9 @@ jobs:
         run: python3 tests/llvm_regions.py
       - name: Application differential matrix
         run: python3 tests/app_matrix.py
+      - name: Continuous allocation and reference checks
+        run: |
+          python3 tests/soak.py
+          VIREL_CLANG=clang-19 python3 tests/crosscheck.py
+          VIREL_CLANG=clang-19 python3 tests/workloads.py
+          ./tests/scale.sh
