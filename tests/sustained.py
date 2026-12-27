@@ -44,7 +44,8 @@ m={{"猫":1,"ab":2}}; n=m; m["猫"]={i}; io.println(n["猫"]); io.println(m["猫
     assert guest('\n'.join(program),32768,len(expected),level)==expected
 
 def bench(name,n,heap,init,work,result,expected):
-    source=f"""clock=hardware.register("CNTVCT_EL0")
+    source=f"""class Link {{ next=null(Link); value=0 }}
+clock=hardware.register("CNTVCT_EL0")
 batch=0
 while batch<9 {{
 {init}

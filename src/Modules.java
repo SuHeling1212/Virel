@@ -205,7 +205,7 @@ final class Modules {
     Node link(Path entry)throws IOException{
         Module m=load(entry.toAbsolutePath().normalize(),null);List<Node> all=new ArrayList<>();
         if(loaded.values().stream().anyMatch(file->usesMath(file.ast))){
-            math=new Module(root,-1,parseSource("<math>",MathLibrary.source));
+            math=new Module(root,-1,parseSource("<math>",MathLibrary.source()));
             for(Node n:math.ast.children())collect(math,n,"",true);
         }
         for(Definition d:definitions)all.add(definition(d));

@@ -1,0 +1,283 @@
+import java.util.*;
+
+final class LibHeap {
+    static void bitmapAddress(RuntimeArm64 rt) {
+        rt.imm(1, rt.HEAP_START);
+        rt.sub(2, 0, 1);
+        rt.imm(1, 8);
+        rt.udiv(2, 2, 1);
+        rt.imm(1, 64);
+        rt.udiv(3, 2, 1);
+        rt.msub(4, 3, 1, 2);
+        rt.imm(1, rt.BITMAP_START);
+        rt.imm(5, 8);
+        rt.madd(3, 3, 5, 1);
+        rt.imm(5, 1);
+        rt.lslv(4, 5, 4);
+    }
+    static void heapRuntime(RuntimeArm64 rt) {
+        // Uninitialized payload is legal only for full overwrites with no
+        // intervening call, trap or safepoint. Slow allocations still clear slack.
+        rt.label("alloc_overwrite");
+        rt.imm(3, (rt.heapEnd - rt.HEAP_START) / 8 - 3);
+        rt.cmp(0, 3);
+        rt.bc(RuntimeArm64.HI, "memory_trap");
+        rt.imm(3, 8);
+        rt.madd(4, 0, 3, 28);
+        rt.addi(4, 4, 24);
+        rt.imm(5, rt.heapEnd);
+        rt.cmp(4, 5);
+        rt.bc(RuntimeArm64.HI, "alloc_slow");
+        rt.sub(3, 4, 28);
+        rt.st(3, 28, 0);
+        rt.imm(3, 1);
+        rt.st(3, 28, 8);
+        rt.st(0, 28, 16);
+        rt.addi(0, 28, 16);
+        rt.mov(28, 4);
+        rt.ret();
+        rt.label("alloc_array");
+        // Fast bump path, preserving caller registers except documented scratch x3..x5.
+        rt.imm(3, (rt.heapEnd - rt.HEAP_START) / 8 - 3);
+        rt.cmp(0, 3);
+        rt.bc(RuntimeArm64.HI, "memory_trap");
+        rt.imm(3, 8);
+        rt.madd(4, 0, 3, 28);
+        rt.addi(4, 4, 24);
+        rt.imm(5, rt.heapEnd);
+        rt.cmp(4, 5);
+        rt.bc(RuntimeArm64.HI, "alloc_slow");
+        rt.sub(3, 4, 28);
+        rt.st(3, 28, 0);
+        rt.imm(3, 1);
+        rt.st(3, 28, 8);
+        rt.st(0, 28, 16);
+        rt.addi(0, 28, 16);
+        rt.mov(28, 4);
+        rt.addi(3, 0, 8);
+        rt.label("alloc_fast_zero");
+        rt.cmp(3, 4);
+        rt.bc(RuntimeArm64.HS, "alloc_fast_done");
+        rt.st(31, 3, 0);
+        rt.addi(3, 3, 8);
+        rt.branch("alloc_fast_zero");
+        rt.label("alloc_fast_done");
+        rt.ret();
+
+        // Slow path snapshots every caller register that can hold a live reference.
+        // x3/x4 are scratch at this interface and may be overwritten by the stack guard.
+        rt.label("alloc_slow");
+        rt.subi(31, 31, 256);
+        rt.imm(3, rt.STACK_BOTTOM);
+        rt.mov(4, 31);
+        rt.cmp(4, 3);
+        rt.bc(RuntimeArm64.LO, "trap");
+        for (int r = 0; r < 31; r++) rt.st(r, 31, r * 8);
+        rt.mov(27, 0);
+        rt.imm(3, 8);
+        rt.madd(26, 27, 3, 31);
+        rt.addi(26, 26, 24);
+        rt.call("find_free");
+        rt.zeroCmp(0);
+        rt.bc(RuntimeArm64.NE, "alloc_reuse");
+        rt.call("collect_heap");
+        rt.call("find_free");
+        rt.zeroCmp(0);
+        rt.bc(RuntimeArm64.NE, "alloc_reuse");
+        rt.add(4, 28, 26);
+        rt.imm(5, rt.heapEnd);
+        rt.cmp(4, 5);
+        rt.bc(RuntimeArm64.HI, "memory_trap");
+        rt.mov(0, 28);
+        rt.mov(28, 4);
+        rt.st(26, 0, 0);
+        rt.branch("alloc_slow_init");
+        rt.label("alloc_reuse");
+        rt.ld(3, 0, 0);
+        rt.sub(4, 3, 26);
+        rt.imm(5, 24);
+        rt.cmp(4, 5);
+        rt.bc(RuntimeArm64.LO, "alloc_slow_init");
+        rt.add(5, 0, 26);
+        rt.st(4, 5, 0);
+        rt.st(31, 5, 8);
+        rt.st(26, 0, 0);
+        rt.st(7, 5, 16);
+        rt.st(5, 6, 0);
+        rt.label("alloc_slow_init");
+        rt.imm(3, 1);
+        rt.st(3, 0, 8);
+        rt.st(27, 0, 16);
+        rt.ld(4, 0, 0);
+        rt.add(4, 0, 4);
+        rt.addi(0, 0, 16);
+        rt.addi(3, 0, 8);
+        rt.label("alloc_slow_zero");
+        rt.cmp(3, 4);
+        rt.bc(RuntimeArm64.HS, "alloc_slow_done");
+        rt.st(31, 3, 0);
+        rt.addi(3, 3, 8);
+        rt.branch("alloc_slow_zero");
+        rt.label("alloc_slow_done");
+        rt.st(0, 31, 0);
+        for (int r = 0; r < 31; r++)
+            if (r != 28)
+                rt.ld(r, 31, r * 8);
+        rt.addi(31, 31, 256);
+        rt.ret();
+
+        // A free block's first payload word is its link. x6 points at the
+        // incoming link, so a split replaces the node without another walk.
+        rt.label("find_free");
+        rt.imm(6, rt.bitmapEnd);
+        rt.label("find_loop");
+        rt.ld(0, 6, 0);
+        rt.zeroCmp(0);
+        rt.bc(RuntimeArm64.EQ, "find_done");
+        rt.ld(3, 0, 0);
+        rt.cmp(3, 26);
+        rt.bc(RuntimeArm64.HS, "find_take");
+        rt.addi(6, 0, 16);
+        rt.branch("find_loop");
+        rt.label("find_take");
+        rt.ld(7, 0, 16);
+        rt.st(7, 6, 0);
+        rt.label("find_done");
+        rt.ret();
+
+        // Conservative non-moving collector. Start bitmap is rebuilt from the
+        // trusted block chain. An arbitrary integer resembling an interior pointer
+        // can never cause metadata or payload writes.
+        rt.label("collect_heap");
+        rt.push(30);
+        rt.imm(19, rt.BITMAP_START);
+        rt.imm(20, rt.bitmapEnd);
+        rt.label("gc_clear_bitmap");
+        rt.cmp(19, 20);
+        rt.bc(RuntimeArm64.HS, "gc_build_start");
+        rt.st(31, 19, 0);
+        rt.addi(19, 19, 8);
+        rt.branch("gc_clear_bitmap");
+        rt.label("gc_build_start");
+        rt.imm(19, rt.HEAP_START);
+        rt.label("gc_build_loop");
+        rt.cmp(19, 28);
+        rt.bc(RuntimeArm64.HS, "gc_roots_start");
+        rt.ld(20, 19, 0);
+        rt.ld(3, 19, 8);
+        rt.zeroCmp(3);
+        rt.bc(RuntimeArm64.EQ, "gc_build_next");
+        rt.addi(0, 19, 16);
+        rt.bitmapAddress();
+        rt.ld(5, 3, 0);
+        rt.orReg(5, 5, 4);
+        rt.st(5, 3, 0);
+        rt.label("gc_build_next");
+        rt.add(19, 19, 20);
+        rt.branch("gc_build_loop");
+
+        rt.label("gc_roots_start");
+        rt.imm(25, rt.MARK_START);
+        rt.mov(19, 31);
+        rt.imm(20, rt.STACK_TOP);
+        rt.label("gc_roots_loop");
+        rt.cmp(19, 20);
+        rt.bc(RuntimeArm64.HS, "gc_work");
+        rt.ld(0, 19, 0);
+        rt.call("mark_pointer");
+        rt.addi(19, 19, 8);
+        rt.branch("gc_roots_loop");
+        rt.label("gc_work");
+        rt.imm(3, rt.MARK_START);
+        rt.cmp(25, 3);
+        rt.bc(RuntimeArm64.EQ, "gc_sweep_start");
+        rt.subi(25, 25, 8);
+        rt.ld(19, 25, 0);
+        rt.subi(20, 19, 16);
+        rt.ld(21, 20, 0);
+        rt.add(20, 20, 21);
+        rt.label("gc_payload");
+        rt.cmp(19, 20);
+        rt.bc(RuntimeArm64.HS, "gc_work");
+        rt.ld(0, 19, 0);
+        rt.call("mark_pointer");
+        rt.addi(19, 19, 8);
+        rt.branch("gc_payload");
+
+        rt.label("gc_sweep_start");
+        rt.imm(19, rt.HEAP_START);
+        rt.imm(22, 0);
+        rt.imm(23, rt.bitmapEnd);
+        // Publish each coalesced run only when followed by a live block.
+        // A trailing run instead goes back to the bump allocator.
+        rt.label("gc_sweep_loop");
+        rt.cmp(19, 28);
+        rt.bc(RuntimeArm64.HS, "gc_trim");
+        rt.ld(20, 19, 0);
+        rt.add(21, 19, 20);
+        rt.ld(3, 19, 8);
+        rt.imm(4, 2);
+        rt.cmp(3, 4);
+        rt.bc(RuntimeArm64.NE, "gc_free_block");
+        rt.imm(3, 1);
+        rt.st(3, 19, 8);
+        rt.zeroCmp(22);
+        rt.bc(RuntimeArm64.EQ, "gc_sweep_next");
+        rt.st(22, 23, 0);
+        rt.addi(23, 22, 16);
+        rt.imm(22, 0);
+        rt.branch("gc_sweep_next");
+        rt.label("gc_free_block");
+        rt.st(31, 19, 8);
+        rt.zeroCmp(22);
+        rt.bc(RuntimeArm64.EQ, "gc_first_free");
+        rt.ld(3, 22, 0);
+        rt.add(3, 3, 20);
+        rt.st(3, 22, 0);
+        rt.branch("gc_sweep_next");
+        rt.label("gc_first_free");
+        rt.mov(22, 19);
+        rt.label("gc_sweep_next");
+        rt.mov(19, 21);
+        rt.branch("gc_sweep_loop");
+        rt.label("gc_trim");
+        rt.st(31, 23, 0);
+        rt.zeroCmp(22);
+        rt.bc(RuntimeArm64.EQ, "gc_done");
+        rt.mov(28, 22);
+        rt.label("gc_done");
+        rt.pop(30);
+        rt.ret();
+
+        rt.label("mark_pointer");
+        rt.imm(1, rt.HEAP_START + 16);
+        rt.cmp(0, 1);
+        rt.bc(RuntimeArm64.LO, "mark_done");
+        rt.cmp(0, 28);
+        rt.bc(RuntimeArm64.HS, "mark_done");
+        rt.imm(1, 8);
+        rt.udiv(2, 0, 1);
+        rt.msub(3, 2, 1, 0);
+        rt.zeroCmp(3);
+        rt.bc(RuntimeArm64.NE, "mark_done");
+        rt.bitmapAddress();
+        rt.ld(5, 3, 0);
+        rt.andReg(5, 5, 4);
+        rt.zeroCmp(5);
+        rt.bc(RuntimeArm64.EQ, "mark_done");
+        rt.subi(6, 0, 8);
+        rt.ld(7, 6, 0);
+        rt.imm(2, 1);
+        rt.cmp(7, 2);
+        rt.bc(RuntimeArm64.NE, "mark_done");
+        rt.imm(2, 2);
+        rt.st(2, 6, 0);
+        rt.imm(3, rt.MARK_END);
+        rt.cmp(25, 3);
+        rt.bc(RuntimeArm64.HS, "memory_trap");
+        rt.st(0, 25, 0);
+        rt.addi(25, 25, 8);
+        rt.label("mark_done");
+        rt.ret();
+    }
+}

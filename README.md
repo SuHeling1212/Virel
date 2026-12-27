@@ -103,7 +103,7 @@ Printing an object emits its actual public field values and distinct public meth
 
 ### Faster bootstrap compilation
 
-The launcher builds the compiler on demand using Java 21. The cache key covers every src/*.java file and tools/BuildBootstrap.java. Delete build/bootstrap to force a clean rebuild. The generated ARM64 program requires no Java runtime.
+The launcher builds the compiler on demand using Java 21. The cache key covers src/*.java, stdlib/arm64/*.java, stdlib/*.vir and tools/BuildBootstrap.java. Delete build/bootstrap to force a clean rebuild. The generated ARM64 program requires no Java runtime.
 
 
 ## P3e: single inheritance and runtime method dispatch
