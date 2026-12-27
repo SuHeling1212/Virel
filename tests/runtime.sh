@@ -89,3 +89,5 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/optimization.sh
 
 ./tests/impact.sh
+
+./tests/core.sh

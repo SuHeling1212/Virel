@@ -117,3 +117,9 @@ for opt in 0 2; do
 done
 
 check arm64-virt-runtime examples/impact/kernel.vir 'true\n7\n9\n5\n1\n3\ntrue' 4096 counter
+
+check arm64-virt-runtime examples/core/kernel.vir "$(python3 tests/core_expected.py)" 16384
+expected=$(python3 tests/core_cases.py "$TMP/core-random.vir")
+check arm64-virt-runtime "$TMP/core-random.vir" "$expected" 65536
+printf '%s\n' 'x=math.sqrt(2)' > "$TMP/sqrt-inexact.vir"
+check arm64-virt-runtime "$TMP/sqrt-inexact.vir" 'Virel trap: square root requires a nonnegative exact rational square'

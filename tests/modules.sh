@@ -33,7 +33,10 @@ printf 'import "bad.vir"\n' > "$P/cycle.vir"
 reject 'import "cycle.vir"' 'circular module dependency'
 printf 'namespace math { func sum(n) { return n } }\n' > "$P/collision.vir"
 reject 'import "math.vir"; import "collision.vir"' 'ambiguous imported definition'
-reject 'import "console.vir"; io.println(math.sum(1))' 'unresolved runtime function'
+reject 'import "console.vir"; io.println(math.sum(1))' 'expected ARRAY, found INT'
+printf '%s\n' 'import "console.vir"; io.println(math.sum([1,2]))' > "$P/builtin-fallback.vir"
+./virelc --target arm64-virt-runtime "$P/builtin-fallback.vir" -o "$TMP/fallback.elf"
+python3 tests/check_elf.py "$TMP/fallback.elf" '3'
 reject 'import "math.vir"; math.factor=1' 'cannot assign to constant'
 reject 'namespace a { io.println(1) }' 'namespace currently permits declarations only'
 echo 'P2c module suite passed.'

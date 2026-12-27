@@ -241,3 +241,16 @@ This pass does not yet perform general taint/impact analysis, alias-based common
 The optional report is a deterministic tab-separated directed graph of source-level variable dependencies, expression nodes, direct function parameters/returns, external or unknown calls, observable effects and explicit control dependencies. A worklist propagates affectedness along graph edges, including recursion and cyclic assignments. For example, a function that ignores an affected input and returns a literal may have an unmarked return, while branches controlled by that input mark their assignments. Dynamic dispatch and unknown calls conservatively use a shared object-state node and are marked as possible sources. Separate effect summaries preserve dependencies even when return values do not depend on external input.
 
 The report is flow-insensitive and context-insensitive. It does not prove that unmarked nodes are safe to move or remove, does not fully model implicit control transfer, traps, memory aliasing or concurrency, and is not yet used to authorize rewrites. It is optional and does not change emitted native code. The independent graph budget (default 100000, maximum 1000000) bounds node/edge visits and reachability work; exhaustion emits an explicit unknown/incomplete report, never a partial classification presented as complete.
+
+## P3l: exact core and math builtins
+
+```sh
+./virelc --target arm64-virt-runtime examples/core/kernel.vir -o build/core.elf --heap-bytes 16384
+./tests/core.sh
+```
+
+Core functions now include `number(value)`, `boolean(value)`, `type(value)`, `is(value, name)`, and `assert(condition)`. Numeric conversion accepts numbers, booleans and signed integer, decimal or numerator/denominator strings with ASCII digits. String input requires digits on both sides of the decimal point or fraction separator; whitespace, scientific notation and zero denominator are rejected. Boolean conversion accepts numbers (nonzero), strings (nonempty) and booleans. Type queries return canonical scalar/collection names and the actual class name or capability type; `is` checks exact type-name equality, not inheritance. Assertions require a boolean and trap on false.
+
+Exact math functions include abs, min, max, floor, ceil, round (ties away from zero), pow (integer exponent), gcd, lcm (integer arguments), sum (number array), and sqrt of nonnegative exact rational squares. The latter uses integer Newton iteration with a limb-based initial estimate and verifies the square; irrational answers trap until an explicitly specified approximate-number model is implemented. GCD/LCM return nonnegative results; gcd(0,0) and lcm with either zero return zero. All functions use checked native arithmetic, GC roots and bounded heap allocation. No JVM math library executes in the generated image. Transcendental functions and scientific-notation string conversion are still pending.
+
+Existing explicitly linked `math.*` declarations keep their names and overloads; the built-in is used only when that qualified name and arity has no linked user definition.
