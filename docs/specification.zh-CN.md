@@ -276,3 +276,7 @@ Timer.wait(ticks) 与 Timer.arm 使用相同权限、平台及区间。替换此
 CPU.mapA()/mapB()/unmapA()/unmapB() 控制 4 KiB 共享页授权。默认仅主程序可用。Shared.load(i) 获取、Shared.store(i,v) 发布、Shared.fetchAdd(i,v) 返回旧值并按 64 位回绕，Shared.fence() 发出 DMB ISH。索引 0..511。撤销映射不会擦除共享数据。
 可多次传 --native-object。每个对象仅一个 RX 段，允许无加数的 R_AARCH64_CALL26/JUMP26 指向签名匹配的全局 virel_u64_N_name。仍不支持数据重定位和浮点 ABI。
 Timer.waitDevice(ticks) 需要 timer,uart0 与 MMU。阻塞等待并确认中断，返回 27（超时）或 33（串口）。独占计时器，返回时 IRQ 被屏蔽，此调用不增加 Timer.interrupts()。
+
+### 可选 ARM64 向量化
+
+--target arm64-virt-runtime 配合 --mmu on --neon on 启用 QEMU virt EL1 的 AdvSIMD，缺省关闭。只适用于允许修改 CPACR_EL1 且具备 AdvSIMD 的主程序。数组填充和写时复制按两个 64 位槽处理，奇数尾部单独处理。O2 起也识别一至两条形如 a[i]=(i*k+b)%d 的独占连续写入，其中 k、b 为受限非负常数、d 是 2 的幂。索引或长度检查不通过时回到标量代码。仅主核 EL1 生成这些指令，未启用 EL0 向量上下文和多核 SIMD 调度。若应用自行切换 EL1 上下文，需自行保护向量状态。

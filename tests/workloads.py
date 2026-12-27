@@ -213,7 +213,7 @@ io.println(ticks)
                 '-O3','-ffreestanding','-mgeneral-regs-only','-c',src,'-o',obj],check=True)
         for level in (0,2,3):
             sp.run(['./virelc','--target','arm64-virt-runtime',entry,'-o',image,
-                    '--mmu','on','--allow-hardware','counter','--native-object',obj,
+                    '--mmu','on','--neon',os.environ.get('VIREL_NEON','off'),'--allow-hardware','counter','--native-object',obj,
                     '--opt-level',str(level)],check=True)
             runs=[measure(image,cases) for _ in range(3)]
             ratios=[]
@@ -249,7 +249,7 @@ io.println(s)
 io.println(ticks)
 """
         entry.write_text(text)
-        sp.run(['./virelc','--target','arm64-virt-runtime',entry,'-o',image,'--mmu','on',
+        sp.run(['./virelc','--target','arm64-virt-runtime',entry,'-o',image,'--mmu','on','--neon',os.environ.get('VIREL_NEON','off'),
                 '--allow-hardware','counter','--opt-level','3'],check=True)
         runs=[measure(image,probes) for _ in range(3)]
         for size in probes:

@@ -18,6 +18,7 @@ final class RuntimeArm64 {
         var entry=nativeObject==null?null:nativeObject.exports.get(name);
         if(entry==null||entry.arity()!=count)throw error(n,"missing native binding or wrong arity: "+name);
     }
+    boolean neon;
     boolean mmuEnabled=false;
     String mmuProbe="";
     static final long PT_ROOT=VirtBoard.TABLES, PT_LOW=PT_ROOT+4096,PT_RAM=PT_ROOT+8192,PT_UART=PT_ROOT+12288,PT_STACK=PT_ROOT+16384;
@@ -1319,7 +1320,7 @@ final class RuntimeArm64 {
                 unary(new Node("unary",x.value(),x.at(),x.children()));
             else expr(x);}
         case "if"->{require(expr(n.children().get(0)),Ty.BOOL,n);String no=fresh("else"),end=fresh("ifend");zeroCmp(0);bc(EQ,no);Set<String> before=new LinkedHashSet<>(assigned);statement(n.children().get(1));Set<String> yes=new LinkedHashSet<>(assigned);branch(end);label(no);assigned=new LinkedHashSet<>(before);if(n.children().size()>2)statement(n.children().get(2));assigned.retainAll(yes);label(end);}
-        case "while"->{String start=fresh("while"),exit=fresh("exit");Set<String> before=new LinkedHashSet<>(assigned);if(optLevel>=2){int pos=a.code.size();new ModLoop(this).attempt(n,exit);if(a.code.size()==pos)new RegisterLoop(this).attempt(n,exit);}label(start);loopTest(n.children().get(0),exit);loops.push(new Loop(exit,start,handlerDepth));statement(n.children().get(1));loops.pop();branch(start);label(exit);assigned=before;}
+        case "while"->{String start=fresh("while"),exit=fresh("exit");Set<String> before=new LinkedHashSet<>(assigned);if(optLevel>=2){int pos=a.code.size();if(neon)new NeonLoop(this).attempt(n,exit);if(a.code.size()==pos)new ModLoop(this).attempt(n,exit);if(a.code.size()==pos)new RegisterLoop(this).attempt(n,exit);}label(start);loopTest(n.children().get(0),exit);loops.push(new Loop(exit,start,handlerDepth));statement(n.children().get(1));loops.pop();branch(start);label(exit);assigned=before;}
         case "for"->{statement(n.children().get(0));Set<String> before=new LinkedHashSet<>(assigned);String start=fresh("for"),step=fresh("step"),exit=fresh("exit");label(start);loopTest(n.children().get(1),exit);loops.push(new Loop(exit,step,handlerDepth));statement(n.children().get(3));loops.pop();label(step);assigned=new LinkedHashSet<>(before);statement(n.children().get(2));branch(start);label(exit);assigned=before;}
         case "foreach"->foreach(n);
         case "try"->emitTry(n);
@@ -1412,10 +1413,12 @@ final class RuntimeArm64 {
         heapRuntime();
         label("array_get");ld(2,0,0);cmp(1,2);bc(HS,"memory_trap");imm(3,8);madd(0,1,3,0);ld(0,0,8);emit(0xd65f03c0);
         label("array_fill");mov(10,1);mov(11,30);call("alloc_array");ld(3,0,0);addi(4,0,8);
+        if(neon)new NeonLoop(this).bulk(true);
         label("fill_loop");zeroCmp(3);bc(EQ,"fill_done");st(10,4,0);addi(4,4,8);subi(3,3,1);branch("fill_loop");label("fill_done");mov(30,11);emit(0xd65f03c0);
         // Bounds check original index, copy immutable value, update the fresh allocation.
         label("array_set");ld(3,0,0);cmp(1,3);bc(HS,"memory_trap");mov(10,0);mov(11,30);mov(12,1);mov(13,2);mov(0,3);call("alloc_array");
         ld(3,0,0);addi(4,10,8);addi(5,0,8);
+        if(neon)new NeonLoop(this).bulk(false);
         label("copy_loop");zeroCmp(3);bc(EQ,"copy_done");ld(6,4,0);st(6,5,0);addi(4,4,8);addi(5,5,8);subi(3,3,1);branch("copy_loop");
         label("copy_done");imm(3,8);madd(4,12,3,0);st(13,4,8);mov(30,11);emit(0xd65f03c0);
         label("array_equal");ld(2,0,0);ld(3,1,0);cmp(2,3);bc(NE,"arrays_differ");addi(0,0,8);addi(1,1,8);
@@ -2176,7 +2179,7 @@ final class RuntimeArm64 {
         optimized=ir.optimize(optimized);
         if(optimized==program)return checked;
         RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget,user,worker);next.tasks=tasks;
-        next.nativeObject=nativeObject;next.mmuEnabled=mmuEnabled;
+        next.neon=neon;next.nativeObject=nativeObject;next.mmuEnabled=mmuEnabled;
         next.mmuProbe=mmuProbe;
         byte[] candidate;
         try{candidate=next.emitImage(optimized);}
@@ -2197,7 +2200,7 @@ final class RuntimeArm64 {
         if(mmuEnabled)mmuVectors();
         imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);if(!user&&!worker)VirtBoard.console(a);
         if(timer()&&!mmuEnabled)throw error(program,"timer requires --mmu on");
-        if(mmuEnabled){call("mmu_enable");mmuProbe();if(timer())call("irq_init");}
+        if(mmuEnabled){call("mmu_enable");if(neon)new NeonLoop(this).enable();mmuProbe();if(timer())call("irq_init");}
         reset(null);prologue();for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(!Set.of("func","const","class").contains(n.tag()))statement(n);}finishFrame();branch("halt");for(Unit u:units.values())function(u);runtime();if(nativeObject!=null)nativeObject.emit(this);resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
     }
 }

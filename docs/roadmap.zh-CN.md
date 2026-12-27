@@ -178,3 +178,4 @@ Clang 19.1.7 使用 aarch64-none-elf -O3。QEMU 10.0.13，Cortex-A57，icount sh
 - OPT5 通用数值运行时对紧凑整数加减、乘法、比较、相等和取余先检查标签，溢出或装箱值回退。tests/small_numbers.sh 对照 121 组含边界整数和分数的组合。
 - OPT6 对无调用、单调计数的整数循环分配跨回边寄存器，外提长度、独占权和范围检查。迭代写入在检查后提交，若元素或累积结果超界便从该轮回退。tests/register_loop.sh 包含中途分数、负数、大整数及双数组写入。
 - OPT7 O3 在完整类型检查后对小型纯返回表达式做一层内联，限定可重复读取的实参。逃逸分析支持直接字段初始化的构造函数和未调用的方法，保留有副作用的调用。
+- OPT8 可选 --neon on，测试 tests/neon.sh。设置 VIREL_NEON=on 可在 tests/workloads.py 启用向量化。
