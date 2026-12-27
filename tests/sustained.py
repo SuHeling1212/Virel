@@ -37,6 +37,10 @@ def differential():
 x=[1,2,3]; y=x; x[{i}]={i+8}; io.println(y[{i}]); io.println(x[{i}])
 m={{"猫":1,"ab":2}}; n=m; m["猫"]={i}; io.println(n["猫"]); io.println(m["猫"])""")
         expected.extend([a%b,a*b,a,i+1,i+8,1,i])
+    for a in [0,1,2**32-1,2**64,2**128+1,2**239-1]:
+        for b in [1,2**32-1,2**32,2**64+1]:
+            program.append(f"a={a}; b={b}; io.println(a%b); io.println((a*b)/b); io.println((a*b)/(-b))")
+            expected.extend([a%b,a,-a])
     assert guest('\n'.join(program),32768,len(expected))==expected
 
 def bench(name,n,heap,init,work,result,expected):

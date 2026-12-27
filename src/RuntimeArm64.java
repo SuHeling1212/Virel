@@ -1715,10 +1715,10 @@ final class RuntimeArm64 {
         label("num_mul_big");saveBig();mov(19,1);mov(20,0);mov(0,19);call("num_box");mov(19,0);mov(0,20);call("num_box");mov(20,0);
         ld(21,19,8);ld(22,20,8);ld(3,19,0);ld(4,20,0);madd(23,3,4,31);
         add(0,21,22);addi(0,0,1);call("alloc_array");mov(24,0);st(23,24,0);add(3,21,22);st(3,24,8);imm(25,0);
-        label("num_mul_outer");cmp(25,21);bc(HS,"num_mul_done");imm(7,8);madd(8,25,7,19);ld(8,8,16);imm(26,0);imm(27,0);
+        imm(13,1L<<32);imm(14,0xffffffffL);label("num_mul_outer");cmp(25,21);bc(HS,"num_mul_done");imm(7,8);madd(8,25,7,19);ld(8,8,16);zeroCmp(8);bc(EQ,"num_mul_next");imm(26,0);imm(27,0);
         label("num_mul_inner");cmp(26,22);bc(HS,"num_mul_carry");madd(9,26,7,20);ld(10,9,16);add(11,25,26);madd(9,11,7,24);ld(11,9,16);
-        madd(12,8,10,11);add(12,12,27);imm(13,1L<<32);udiv(27,12,13);imm(13,0xffffffffL);andReg(12,12,13);st(12,9,16);addi(26,26,1);branch("num_mul_inner");
-        label("num_mul_carry");add(11,25,22);madd(9,11,7,24);st(27,9,16);addi(25,25,1);branch("num_mul_outer");
+        madd(12,8,10,11);add(12,12,27);udiv(27,12,13);andReg(12,12,14);st(12,9,16);addi(26,26,1);branch("num_mul_inner");
+        label("num_mul_carry");add(11,25,22);madd(9,11,7,24);st(27,9,16);label("num_mul_next");addi(25,25,1);branch("num_mul_outer");
         label("num_mul_done");mov(0,24);call("num_normalize");restoreBig();label("int_mul_zero");imm(0,1);emit(0xd65f03c0);label("int_mul_left");mov(0,1);label("int_mul_right");emit(0xd65f03c0);
     }
     void bigStringRuntime(){
@@ -1744,8 +1744,27 @@ final class RuntimeArm64 {
         label("num_rem_small");mov(0,6);branch("num_encode");
         label("num_div_big");saveBig();mov(19,1);mov(20,0);mov(26,2);mov(0,19);call("num_box");mov(19,0);mov(0,20);call("num_box");mov(20,0);
         ld(21,19,8);ld(22,20,8);ld(3,19,0);ld(4,20,0);imm(5,1);cmp(26,5);bc(NE,"num_div_alloc");zeroCmp(3);bc(MI,"trap");zeroCmp(4);bc(MI,"trap");
-        label("num_div_alloc");addi(0,21,1);call("alloc_array");mov(23,0);ld(3,19,0);ld(4,20,0);madd(3,3,4,31);st(3,23,0);st(21,23,8);
-        addi(27,22,1);addi(0,27,1);call("alloc_array");mov(24,0);imm(3,1);st(3,24,0);st(27,24,8);imm(3,32);madd(25,21,3,31);
+        label("num_div_alloc");imm(5,1);cmp(22,5);bc(NE,"div_general");
+        // One base-2^32 digit divisor. Before each step carry < d, so
+        // carry*B+digit fits an unsigned machine word and q < B.
+        cmp(26,5);bc(EQ,"div_word_start");
+        addi(0,21,1);call("alloc_overwrite");mov(23,0);
+        ld(3,19,0);ld(4,20,0);madd(3,3,4,31);st(3,23,0);st(21,23,8);
+        label("div_word_start");ld(6,20,16);imm(7,1L<<32);imm(8,0);imm(9,8);imm(10,1);
+        label("div_word_loop");zeroCmp(21);bc(EQ,"div_word_end");subi(21,21,1);
+        madd(3,21,9,19);ld(4,3,16);madd(4,8,7,4);udiv(5,4,6);msub(8,5,6,4);
+        cmp(26,10);bc(EQ,"div_word_loop");madd(3,21,9,23);st(5,3,16);branch("div_word_loop");
+        label("div_word_end");cmp(26,10);bc(NE,"div_word_exact");
+        add(0,8,8);addi(0,0,1);branch("num_div_return");
+        label("div_word_exact");zeroCmp(8);bc(NE,"num_div_inexact");branch("num_div_quotient");
+        label("div_general");cmp(21,22);bc(HS,"div_long");
+        cmp(26,5);bc(NE,"div_short_exact");mov(0,19);branch("num_div_return");
+        label("div_short_exact");imm(0,1);imm(3,1);cmp(21,3);bc(NE,"num_div_inexact");ld(3,19,16);zeroCmp(3);bc(NE,"num_div_inexact");branch("num_div_return");
+        label("div_long");addi(0,21,1);call("alloc_array");mov(23,0);ld(3,19,0);ld(4,20,0);madd(3,3,4,31);st(3,23,0);st(21,23,8);
+        addi(27,22,1);addi(0,27,1);call("alloc_array");mov(24,0);imm(3,1);st(3,24,0);st(27,24,8);// Highest d-1 limbs are already smaller than the d-limb divisor.
+        sub(25,21,22);addi(25,25,1);imm(3,8);madd(4,25,3,19);mov(5,24);subi(6,22,1);
+        label("div_prefix");ld(7,4,16);st(7,5,16);addi(4,4,8);addi(5,5,8);
+        subi(6,6,1);zeroCmp(6);bc(NE,"div_prefix");imm(3,32);madd(25,25,3,31);
         label("num_div_bit");zeroCmp(25);bc(EQ,"num_div_finish");subi(25,25,1);
         imm(3,32);udiv(4,25,3);msub(5,4,3,25);imm(6,8);madd(4,4,6,19);ld(4,4,16);imm(6,1);lslv(5,6,5);andReg(4,4,5);zeroCmp(4);cset(7,NE);imm(8,0);
         label("num_div_shift");cmp(8,27);bc(HS,"num_div_compare_start");imm(3,8);madd(9,8,3,24);ld(10,9,16);add(10,10,10);add(10,10,7);imm(11,1L<<32);udiv(7,10,11);imm(12,0xffffffffL);andReg(10,10,12);st(10,9,16);addi(8,8,1);branch("num_div_shift");
@@ -1755,7 +1774,7 @@ final class RuntimeArm64 {
         label("num_div_sub_start");imm(8,0);imm(7,0);
         label("num_div_sub");cmp(8,27);bc(HS,"num_div_set_bit");imm(3,8);madd(9,8,3,24);ld(10,9,16);imm(11,0);cmp(8,22);bc(HS,"num_div_sub_digit");madd(12,8,3,20);ld(11,12,16);
         label("num_div_sub_digit");sub(10,10,11);sub(10,10,7);zeroCmp(10);cset(7,MI);bc(GE,"num_div_sub_store");imm(11,1L<<32);add(10,10,11);label("num_div_sub_store");st(10,9,16);addi(8,8,1);branch("num_div_sub");
-        label("num_div_set_bit");imm(3,32);udiv(4,25,3);msub(5,4,3,25);imm(6,1);lslv(5,6,5);imm(6,8);madd(4,4,6,23);ld(7,4,16);orReg(7,7,5);st(7,4,16);branch("num_div_bit");
+        label("num_div_set_bit");imm(3,1);cmp(26,3);bc(EQ,"num_div_bit");imm(3,32);udiv(4,25,3);msub(5,4,3,25);imm(6,1);lslv(5,6,5);imm(6,8);madd(4,4,6,23);ld(7,4,16);orReg(7,7,5);st(7,4,16);branch("num_div_bit");
         label("num_div_finish");imm(3,1);cmp(26,3);bc(EQ,"num_div_remainder");imm(8,0);
         label("num_div_exact");cmp(8,27);bc(HS,"num_div_quotient");imm(3,8);madd(4,8,3,24);ld(5,4,16);zeroCmp(5);bc(NE,"num_div_inexact");addi(8,8,1);branch("num_div_exact");
         label("num_div_quotient");mov(0,23);branch("num_div_normalize");label("num_div_remainder");mov(0,24);branch("num_div_normalize");
