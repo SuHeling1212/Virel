@@ -1,0 +1,22 @@
+namespace virt {
+    class Timer {
+        private start = 0
+        private rate = 1
+        init() {
+            this.rate = hardware.register("CNTFRQ_EL0").read()
+            assert(this.rate > 0)
+            this.start = this.ticks()
+        }
+        func ticks() { return hardware.register("CNTVCT_EL0").read() }
+        func frequency() { return this.rate }
+        func milliseconds() {
+            return math.floor((this.ticks() - this.start) * 1000 / this.rate)
+        }
+    }
+    class Serial {
+        private port = device.get("uart0")
+        func readable() { return this.port.readable() }
+        func receive() { return this.port.receive() }
+        func send(byte) { this.port.write(0,byte) }
+    }
+}

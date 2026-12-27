@@ -1,0 +1,8 @@
+import "arch/virt.vir"
+timer = new virt.Timer()
+serial = new virt.Serial()
+a = timer.milliseconds()
+io.println(timer.frequency() > 0)
+io.println(timer.milliseconds() >= a)
+serial.send(65)
+io.println("")

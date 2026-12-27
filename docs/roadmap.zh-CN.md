@@ -47,3 +47,4 @@
 - P3o（P3 部分）：命名函数一等值、function(name,arity) 显式重载、通过变量/表达式调用、参数/返回/类字段/同质集合及真实函数名输出、声明身份比较；静态回调特化 array.map/filter，保持求值顺序、原数组快照和对象身份。4 KiB GC 压力、回调旧对象 trap、10 项编译拒绝、跨模块引用、QEMU MMU on/off 正例与负例。单声明函数类型，闭包、动态目标联合和一般函数对象待实现。
 - P3p（P3/P5 部分）：原生 UTF-8 控制台 readKey/readLine、可增长受检行缓冲区、原始定长 read、预验证 write 字节数组及 UART.receive；CR/LF/CRLF、Unicode 辅助平面、原始 ESC、零长度、4 KiB 堆长行、五项运行期 trap 与五项编译拒绝；独立 tracer 及交互 QEMU 正例。阻塞轮询，未实现 EOF/超时、行编辑、中断及进程级终端。
 - P5b（P5 部分）增加 UART.readable() 非阻塞查询。用单个 NUL 字节测试重复查询、接收与队列排空，覆盖失效设备、参数数量及寄存器类型错误。尚无中断驱动接收。
+- M1a 在 examples/boot/arch/virt.vir 提供 Timer 和 Serial 对象。计时从 Timer 创建开始，单位为毫秒。串口仍使用轮询。测试覆盖缺少任一设备授权及 MMU 开关下的裸机输出。
