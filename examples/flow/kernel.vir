@@ -1,0 +1,13 @@
+func sample(flag,n) {
+    if flag { x=10 } else { x=10 }
+    a=x*3
+    i=0
+    while i<n {
+        i++
+        if i==2 { continue }
+        if i==5 { break }
+    }
+    return [a+12,i+1]
+}
+io.println(sample(true,9))
+io.println(sample(false,1))

@@ -181,3 +181,4 @@ check arm64-virt-runtime examples/closures/kernel.vir '42\n[21, 22, 23]\n[func u
 check arm64-virt-runtime examples/transcendental/kernel.vir 'true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n14142135623/10000000000\nln domain' 1048576
 math_expected=$(python3 tests/math_oracle.py "$TMP/math.vir")
 check arm64-virt-runtime "$TMP/math.vir" "$math_expected" 1048576
+check arm64-virt-runtime examples/flow/kernel.vir '[42, 6]\n[42, 2]' 4096 3
