@@ -112,3 +112,4 @@ python3 tests/incremental.py
 ./tests/closures.sh
 ./tests/flow.sh
 ./tests/escape.sh
+./tests/irq.sh

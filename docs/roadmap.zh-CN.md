@@ -61,3 +61,4 @@
 - P4e 新增 FlowIR 的 CFG、SSA 合流和工作队列常量传播。examples/flow 覆盖循环回边和多分支，tests/flow.sh 检查 O0/O3 行为、小预算回退和 ELF 大小。
 - P4f EscapePass 对局部简单记录进行逃逸分析与标量替换。包括别名、外传、闭包、析构、构造副作用、循环字段修改的正反例。
 - P7a 独立 GCC 14 编译目标对象与 Virel 互调，验证十个整数参数、最大 u64、负值拒绝、缺失符号和截断 ELF。测试在 QEMU MMU 开关下通过。
+- P7b TimerIRQ。QEMU virt GICv3 单核连续三次重新设置虚拟定时器并从 IRQ 返回。验证 EL1、Aff0、初始及最终中断数、非法间隔和五种编译拒绝。

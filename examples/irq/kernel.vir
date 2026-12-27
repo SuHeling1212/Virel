@@ -1,0 +1,10 @@
+io.println(CPU.level())
+io.println(CPU.id())
+io.println(Timer.interrupts())
+n=0
+while n<3 {
+    Timer.arm(62500)
+    while Timer.interrupts()==n {}
+    n++
+}
+io.println(Timer.interrupts())

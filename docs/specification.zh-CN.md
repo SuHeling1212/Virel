@@ -265,3 +265,7 @@ O3 在顶层和普通函数检查直接创建的简单记录。仅当无继承�
 ### ARM64 外部整数接口
 
 显式传入 `--native-object trusted.o` 可链接一个受信的 AArch64 小端 ELF64 ET_REL 对象。限定单一分配的 RX 代码段，不接受代码重定位。名称 `virel_u64_10_weighted` 表示 10 个无符号 64 位参数和一个无符号 64 位结果，Virel 通过 native.weighted 调用。参数数目 0..64，拒绝负数、分数和超范围值。外部函数必须遵守 AAPCS64 的寄存器保存与栈约定，使用通用寄存器；只在目标机执行。此处无任意指针、结构体、浮点、可变参数、回调导出或通用链接器。原生对象处于可信边界内，拥有内核权限。
+
+### QEMU virt 单核 EL1 定时器中断
+
+显式使用 `--mmu on --allow-hardware timer` 和 QEMU 的 `-machine virt,gic-version=3 -cpu cortex-a57 -smp 1`。CPU.level() 获取当前异常级，CPU.id() 返回 MPIDR 的 Aff0。Timer.arm(ticks) 写入一次性虚拟定时器，范围 1 至 2147483647，单位为计数器滴答。重新设置会覆盖旧的计时请求。Timer.interrupts() 返回已处理的定时器 IRQ 数，不读取时间推算次数。GICv3 的分发器、重分发器和 SGI/PPI 页按设备属性映射。EL1h IRQ 向量确认 PPI 27，关停定时器，递增计数，完成 EOI 并用 ERET 恢复。当前没有通用用户回调、任务切换、抢占式调度或多核支持。仅适用于上述机器配置。

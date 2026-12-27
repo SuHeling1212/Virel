@@ -1,0 +1,51 @@
+/** QEMU virt GICv3, single EL1 CPU, virtual timer PPI 27. */
+final class TimerIRQ {
+    static final long DIST=0x08000000L, REDIST=0x080a0000L;
+    static final long COUNT=RuntimeArm64.HANDLER+8;
+    static final int MASK=1<<27;
+    private final RuntimeArm64 a;
+    TimerIRQ(RuntimeArm64 a){this.a=a;}
+    void map(long table,long nx){
+        a.tableEntry(RuntimeArm64.PT_LOW,(int)(DIST>>>21),table|3);
+        for(long page:new long[]{DIST,REDIST,REDIST+65536})
+            a.tableEntry(table,(int)((page>>>12)&511),page|nx|0x403);
+    }
+    private void write(int offset,long value){
+        a.imm(1,value);a.a.store32(1,0,offset);
+    }
+    void emit(){
+        a.label("irq_init");
+        a.imm(0,DIST);write(0,0x12); // ARE_NS and enable group 1 non-secure
+        a.imm(0,REDIST);write(0x14,0);
+        a.label("irq_wake");
+        a.a.load32(1,0,0x14);a.imm(2,4);a.andReg(1,1,2);
+        a.zeroCmp(1);a.bc(RuntimeArm64.NE,"irq_wake");
+        a.imm(0,REDIST+65536);
+        write(0x80,MASK);write(0x418,0x80808080);write(0x100,MASK);
+        a.emit(0xd5033f9f);
+        a.imm(0,1);a.emit(0xd518cca0);a.emit(0xd5033fdf); // ICC_SRE_EL1
+        a.imm(0,255);a.emit(0xd5184600);
+        a.imm(0,0);a.emit(0xd518cc80);a.emit(0xd51be320);
+        a.imm(0,1);a.emit(0xd518cce0);a.emit(0xd5033fdf);a.emit(0xd65f03c0);
+
+        a.label("irq_arm");
+        a.push(30);a.call("cap_u64");a.pop(30);
+        a.zeroCmp(0);a.bc(RuntimeArm64.EQ,"irq_range");
+        a.imm(1,0x7fffffff);a.cmp(0,1);a.bc(RuntimeArm64.HI,"irq_range");
+        a.emit(0xd50342df);a.emit(0xd51be300); // mask IRQ, write CNTV_TVAL
+        a.imm(0,1);a.emit(0xd51be320);a.emit(0xd5033fdf);
+        a.emit(0xd50342ff);a.emit(0xd65f03c0);
+        a.label("irq_range");a.text("Virel trap: timer interval out of range\r\n");a.branch("halt");
+
+        // Save every scratch register used. ELR and SPSR are restored by ERET.
+        a.label("irq_entry");a.subi(31,31,32);
+        a.st(0,31,0);a.st(1,31,8);a.st(2,31,16);
+        a.emit(0xd538cc00);a.imm(1,27);a.cmp(0,1);a.bc(RuntimeArm64.NE,"irq_other");
+        a.imm(1,0);a.emit(0xd51be321);a.emit(0xd5033fdf);
+        a.imm(1,COUNT);a.ld(2,1,0);a.addi(2,2,1);a.st(2,1,0);
+        a.emit(0xd5033f9f);a.emit(0xd518cc20);a.branch("irq_return");
+        a.label("irq_other");a.imm(1,1020);a.cmp(0,1);a.bc(RuntimeArm64.LO,"mmu_fault");
+        a.label("irq_return");a.ld(0,31,0);a.ld(1,31,8);a.ld(2,31,16);
+        a.addi(31,31,32);a.emit(0xd69f03e0);
+    }
+}
