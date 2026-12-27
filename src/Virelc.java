@@ -325,6 +325,8 @@ public final class Virelc {
         final Map<String,Klass> classes=new LinkedHashMap<>();Klass currentClass;
         static final Map<String,Integer> STRING_BUILTINS=Map.of("string",1,"string.length",1,"string.codePointAt",2,"string.fromCodePoint",1,"string.slice",3,"string.indexOf",2,"string.contains",2);
         static final Map<String,Integer> MAP_BUILTINS=Map.of("map.get",2,"map.put",3,"map.remove",2,"map.contains",2,"map.keys",1,"map.values",1,"map.merge",2,"map.empty",1);
+        static final Map<String,Integer> ARRAY_BUILTINS=Map.of("array.append",2,"array.insert",3,"array.remove",2,"array.slice",3,"array.concat",2,"array.reverse",1,"array.contains",2,"array.indexOf",2,"array.sort",1);
+        final Map<Ty,String> arrayFindLabels=new LinkedHashMap<>();
         static final Map<String,Integer> CORE_BUILTINS=Map.ofEntries(
             Map.entry("number",1),Map.entry("boolean",1),Map.entry("type",1),Map.entry("is",2),Map.entry("assert",1),
             Map.entry("math.abs",1),Map.entry("math.min",2),Map.entry("math.max",2),Map.entry("math.floor",1),Map.entry("math.ceil",1),Map.entry("math.round",1),Map.entry("math.pow",2),Map.entry("math.gcd",2),Map.entry("math.lcm",2),Map.entry("math.sum",1),Map.entry("math.sqrt",1));
@@ -754,6 +756,37 @@ public final class Virelc {
                 default->throw error(n,"unsupported runtime operator: "+op);
             }
         }
+        Ty arrayCallType(String name,List<Ty> args,Node n){
+            if(args.size()!=ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+            Ty t=args.get(0);
+            if(t==Ty.UNKNOWN)return Ty.UNKNOWN;
+            if(t.element==null)throw error(n,"expected ARRAY, found "+t);
+            Ty e=t.element;
+            switch(name){
+                case "array.append","array.contains","array.indexOf"->checkKnown(args.get(1),e,n);
+                case "array.insert"->{checkKnown(args.get(1),Ty.INT,n);checkKnown(args.get(2),e,n);}
+                case "array.remove"->checkKnown(args.get(1),Ty.INT,n);
+                case "array.slice"->{checkKnown(args.get(1),Ty.INT,n);checkKnown(args.get(2),Ty.INT,n);}
+                case "array.concat"->checkKnown(args.get(1),t,n);
+                case "array.sort"->require(t,Ty.ARRAY,n);
+            }
+            return name.equals("array.contains")?Ty.BOOL:name.equals("array.indexOf")?Ty.INT:t;
+        }
+        Ty arrayCall(Node n,String name){
+            int count=n.children.size()-1;if(count!=ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+            List<Ty> args=new ArrayList<>();for(int i=1;i<=count;i++){Ty t=expr(n.children.get(i));requireValue(t,n);args.add(t);if((name.equals("array.slice")&&i>=2)||(i==2&&Set.of("array.remove","array.insert").contains(name))){require(t,Ty.INT,n);call("num_index");}push(0);}
+            Ty ret=arrayCallType(name,args,n);for(int i=count-1;i>=0;i--)pop(i);
+            switch(name){
+                case "array.append"->{mov(2,1);ld(1,0,0);imm(3,0);call("array_edit");}
+                case "array.insert"->{imm(3,0);call("array_edit");}
+                case "array.remove"->{imm(2,0);imm(3,1);call("array_edit");}
+                case "array.slice"->call("string_slice");
+                case "array.concat"->{mov(2,0);mov(0,1);mov(1,2);call("string_concat");}
+                case "array.reverse"->call("array_reverse");
+                case "array.sort"->call("array_sort");
+                case "array.contains","array.indexOf"->{Ty e=args.get(0).element;String label=arrayFindLabels.computeIfAbsent(e,k->fresh("array_find"));if(e==Ty.STRING||childType(e)!=null)equalLabel(e);call(label);if(name.equals("array.contains")){imm(1,-1);cmp(0,1);cset(0,NE);}}
+            }return ret;
+        }
         Ty coreType(String name,List<Ty> args,Node n){
             if(args.size()!=CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
             for(Ty t:args)if(t==Ty.VOID)throw error(n,"void argument to "+name);
@@ -796,6 +829,7 @@ public final class Virelc {
         }
         Ty invoke(Node n){
             String name=a.path(n.children.get(0));int count=n.children.size()-1;
+            if(ARRAY_BUILTINS.containsKey(name))return arrayCall(n,name);
             if(CORE_BUILTINS.containsKey(name))return coreCall(n,name);
             if(CAP_BUILTINS.contains(name))return capCall(n,name);
             if(STRING_BUILTINS.containsKey(name)){
@@ -920,6 +954,7 @@ public final class Virelc {
                 if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return name.equals("string.contains")?Ty.BOOL:Set.of("string.length","string.codePointAt","string.indexOf").contains(name)?Ty.INT:Ty.STRING;}
                 if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and value");return arrayOf(args.get(1),n);}
                 if(MAP_BUILTINS.containsKey(name)){if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return mapCallType(name,args,n);}
+                if(ARRAY_BUILTINS.containsKey(name))return arrayCallType(name,args,n);
                 if(CORE_BUILTINS.containsKey(name))return coreType(name,args,n);
                 if(CAP_BUILTINS.contains(name))return capCallType(n,name,args);
                 String key=name+"/"+count;
@@ -957,6 +992,7 @@ public final class Virelc {
                 else if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");}
                 else if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
                 else if(MAP_BUILTINS.containsKey(name)){if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
+                else if(ARRAY_BUILTINS.containsKey(name)){if(count!=ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
                 else if(CORE_BUILTINS.containsKey(name)){if(count!=CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
                 else if(CAP_BUILTINS.contains(name)){capArity(n,name,count);if(name.equals("device.get")||name.equals("hardware.register"))deviceId(n,name);}
                 else if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
@@ -1612,11 +1648,47 @@ public final class Virelc {
             label("number_parse_sign");mov(0,22);zeroCmp(25);bc(EQ,"number_parse_make");imm(1,1);imm(2,1);call("int_addsub");
             label("number_parse_make");mov(1,23);call("rat_make");restoreBig();
         }
+        void arrayLibraryRuntime(){
+            // Insert (x3=0) or remove (x3=1) a single slot in an immutable sequence.
+            label("array_edit");saveBig();mov(19,0);mov(20,1);mov(21,2);mov(22,3);ld(23,19,0);cmp(20,23);bc(HI,"memory_trap");zeroCmp(22);bc(EQ,"array_edit_insert");cmp(20,23);bc(EQ,"memory_trap");subi(0,23,1);branch("array_edit_alloc");
+            label("array_edit_insert");addi(0,23,1);
+            label("array_edit_alloc");call("alloc_array");mov(24,0);imm(25,0);imm(26,0);
+            label("array_edit_prefix");cmp(25,20);bc(HS,"array_edit_slot");imm(3,8);madd(4,25,3,19);ld(5,4,8);madd(4,26,3,24);st(5,4,8);addi(25,25,1);addi(26,26,1);branch("array_edit_prefix");
+            label("array_edit_slot");zeroCmp(22);bc(NE,"array_edit_skip");imm(3,8);madd(4,26,3,24);st(21,4,8);addi(26,26,1);branch("array_edit_suffix");
+            label("array_edit_skip");addi(25,25,1);
+            label("array_edit_suffix");cmp(25,23);bc(HS,"array_edit_done");imm(3,8);madd(4,25,3,19);ld(5,4,8);madd(4,26,3,24);st(5,4,8);addi(25,25,1);addi(26,26,1);branch("array_edit_suffix");
+            label("array_edit_done");mov(0,24);restoreBig();
+
+            label("array_reverse");saveBig();mov(19,0);ld(20,19,0);mov(0,20);call("alloc_array");imm(21,0);mov(22,0);
+            label("array_reverse_loop");cmp(21,20);bc(HS,"array_reverse_done");subi(3,20,1);sub(3,3,21);imm(4,8);madd(5,3,4,19);ld(6,5,8);madd(5,21,4,22);st(6,5,8);addi(21,21,1);branch("array_reverse_loop");
+            label("array_reverse_done");mov(0,22);restoreBig();
+
+            for(var ent:arrayFindLabels.entrySet()){
+                Ty e=ent.getKey();String loop=fresh("find_loop"),yes=fresh("find_yes"),no=fresh("find_no"),done=fresh("find_done");
+                label(ent.getValue());saveBig();mov(19,0);mov(20,1);imm(21,0);ld(22,19,0);
+                label(loop);cmp(21,22);bc(HS,no);imm(3,8);madd(4,21,3,19);ld(0,4,8);mov(1,20);
+                if(e==Ty.INT)call("num_equal");else if(e==Ty.STRING||childType(e)!=null)call(equalLabel(e));else{cmp(0,1);cset(0,EQ);}
+                zeroCmp(0);bc(NE,yes);addi(21,21,1);branch(loop);
+                label(yes);mov(0,21);call("num_encode");branch(done);label(no);imm(0,-1);label(done);restoreBig();
+            }
+
+            // Stable bottom-up merge sort, using two fresh buffers and exact numeric comparison.
+            label("array_sort");saveBig();mov(19,0);ld(21,19,0);imm(3,2);cmp(21,3);bc(LO,"array_sort_done");imm(1,0);mov(2,21);call("string_slice");mov(19,0);mov(0,21);call("alloc_array");mov(20,0);imm(22,1);
+            label("array_sort_pass");cmp(22,21);bc(HS,"array_sort_done");imm(23,0);
+            label("array_sort_pair");cmp(23,21);bc(HS,"array_sort_swap");add(24,23,22);cmp(24,21);bc(LO,"array_sort_mid");mov(24,21);label("array_sort_mid");add(25,24,22);cmp(25,21);bc(LO,"array_sort_end");mov(25,21);label("array_sort_end");mov(26,23);mov(27,24);
+            label("array_sort_merge");cmp(26,24);bc(HS,"array_sort_right_tail");cmp(27,25);bc(HS,"array_sort_left");imm(3,8);madd(4,26,3,19);ld(1,4,8);madd(4,27,3,19);ld(0,4,8);call("num_compare");zeroCmp(0);bc(LE,"array_sort_left");branch("array_sort_right");
+            label("array_sort_right_tail");cmp(27,25);bc(HS,"array_sort_next");
+            label("array_sort_right");imm(3,8);madd(4,27,3,19);ld(5,4,8);add(4,26,27);sub(4,4,24);madd(4,4,3,20);st(5,4,8);addi(27,27,1);branch("array_sort_merge");
+            label("array_sort_left");imm(3,8);madd(4,26,3,19);ld(5,4,8);add(4,26,27);sub(4,4,24);madd(4,4,3,20);st(5,4,8);addi(26,26,1);branch("array_sort_merge");
+            label("array_sort_next");mov(23,25);branch("array_sort_pair");
+            label("array_sort_swap");mov(3,19);mov(19,20);mov(20,3);add(22,22,22);branch("array_sort_pass");
+            label("array_sort_done");mov(0,19);restoreBig();
+        }
         void runtime(){
             label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
             // Signed decimal formatting, unsigned absolute magnitude; handles Long.MIN_VALUE.
             label("printnum");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"print_big_num");emit(0x9341fc00);label("print_raw");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
-            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();hardwareRuntime();coreRuntime();
+            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();hardwareRuntime();coreRuntime();arrayLibraryRuntime();
             label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
         }
         byte[] image(Node program){
@@ -1668,7 +1740,7 @@ public final class Virelc {
                     if(p!=null){edge(ctrl,control(p.key));for(int i=0;i<args.size();i++)edge(args.get(i),var(p.key,p.params.get(i).value));edge(ret(p.key),out);String e=point(scope,n,"invoke-effects");edge(effects(p.key),e);edge(ctrl,e);edge(e,effects(scope));}
                     else if(name.equals("io.print")||name.equals("io.println")||name.equals("hardware.halt")||name.equals("assert")){
                         String sink=point(scope,n,"effect:"+name);for(String a:args)edge(a,sink);edge(ctrl,sink);edge(sink,out);edge(sink,effects(scope));
-                    }else if(PURE.contains(name)||RuntimeArm64.CORE_BUILTINS.containsKey(name)){for(String a:args)edge(a,out);if(name.equals("Memory.sizeOf"))edge(STATE,out);}
+                    }else if(PURE.contains(name)||RuntimeArm64.CORE_BUILTINS.containsKey(name)||RuntimeArm64.ARRAY_BUILTINS.containsKey(name)){for(String a:args)edge(a,out);if(name.equals("Memory.sizeOf"))edge(STATE,out);}
                     else {for(String a:args)edge(a,out);edge(ctrl,out);external(out);edge(out,effects(scope));if(!name.equals("device.get")&&!name.equals("hardware.register"))edge(out,STATE);}
                 }
                 case "methodcall","supercall","supermethod","new"->{
@@ -1772,7 +1844,7 @@ public final class Virelc {
                 for(Node x:n.children.get(0).children)collect(m,x,inner,exported);
             }else if(n.tag.equals("func")||n.tag.equals("const")||n.tag.equals("class")){
                 String q=qualify(scope,n.value), key=q+(n.tag.equals("func")?"/"+(n.children.size()-1):"");
-                if(Set.of("io.print","io.println","hardware.halt","array.fill").contains(q)||RuntimeArm64.STRING_BUILTINS.containsKey(q)||RuntimeArm64.MAP_BUILTINS.containsKey(q)||(RuntimeArm64.CORE_BUILTINS.containsKey(q)&&!q.startsWith("math."))||RuntimeArm64.CAP_BUILTINS.contains(q))throw fail(n,"reserved built-in name: "+q);
+                if(Set.of("io.print","io.println","hardware.halt","array.fill").contains(q)||RuntimeArm64.STRING_BUILTINS.containsKey(q)||RuntimeArm64.MAP_BUILTINS.containsKey(q)||(RuntimeArm64.CORE_BUILTINS.containsKey(q)&&!q.startsWith("math."))||RuntimeArm64.ARRAY_BUILTINS.containsKey(q)||RuntimeArm64.CAP_BUILTINS.contains(q))throw fail(n,"reserved built-in name: "+q);
                 Symbol sym=new Symbol(key,m.prefix+q,scope,exported,n);
                 if(m.own.putIfAbsent(key,sym)!=null||m.imported.containsKey(key))throw fail(n,"duplicate or imported definition: "+key);
                 definitions.add(new Definition(sym,m));

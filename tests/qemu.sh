@@ -123,3 +123,9 @@ expected=$(python3 tests/core_cases.py "$TMP/core-random.vir")
 check arm64-virt-runtime "$TMP/core-random.vir" "$expected" 65536
 printf '%s\n' 'x=math.sqrt(2)' > "$TMP/sqrt-inexact.vir"
 check arm64-virt-runtime "$TMP/sqrt-inexact.vir" 'Virel trap: square root requires a nonnegative exact rational square'
+
+check arm64-virt-runtime examples/array-library/kernel.vir "$(python3 tests/array_library_expected.py)" 16384
+expected=$(python3 tests/array_library_cases.py "$TMP/array-library-random.vir")
+check arm64-virt-runtime "$TMP/array-library-random.vir" "$expected" 65536
+printf '%s\n' 'x=array.remove([],0)' > "$TMP/array-library-trap.vir"
+check arm64-virt-runtime "$TMP/array-library-trap.vir" 'Virel trap: collection bounds or heap capacity violation'

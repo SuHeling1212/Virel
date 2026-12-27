@@ -254,3 +254,12 @@ Core functions now include `number(value)`, `boolean(value)`, `type(value)`, `is
 Exact math functions include abs, min, max, floor, ceil, round (ties away from zero), pow (integer exponent), gcd, lcm (integer arguments), sum (number array), and sqrt of nonnegative exact rational squares. The latter uses integer Newton iteration with a limb-based initial estimate and verifies the square; irrational answers trap until an explicitly specified approximate-number model is implemented. GCD/LCM return nonnegative results; gcd(0,0) and lcm with either zero return zero. All functions use checked native arithmetic, GC roots and bounded heap allocation. No JVM math library executes in the generated image. Transcendental functions and scientific-notation string conversion are still pending.
 
 Existing explicitly linked `math.*` declarations keep their names and overloads; the built-in is used only when that qualified name and arity has no linked user definition.
+
+## P3m: typed array standard library
+
+```sh
+./virelc --target arm64-virt-runtime examples/array-library/kernel.vir -o build/array-library.elf --heap-bytes 16384
+./tests/array_library.sh
+```
+
+The native array library now supports append, insert (index 0..length), remove (index 0..length-1), half-open slice, concat, reverse, contains, indexOf (first match or -1), and sort of number arrays. Array transformations preserve value semantics and return new array values (trivial sorts may reuse immutable storage). Nested collection equality and reference identity use the same rules as the language's equality operator. Type checks enforce homogeneous elements and compatible concatenation. Numeric sort is a stable bottom-up merge sort with O(n log n) comparisons and two checked work buffers; all original array contents remain unchanged. Callback-based map/filter require the pending function-value implementation.

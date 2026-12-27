@@ -181,3 +181,7 @@ MMIO 偏移和数据错误触发运行期 trap，系统寄存器写入被拒绝�
 数学模块当前支持 `math.abs/min/max/floor/ceil/round/pow/gcd/lcm/sum/sqrt`。round 按最接近的整数取整，恰好一半时远离零；pow 采用整数指数；gcd/lcm 仅整数且结果非负，gcd(0,0)=0，任一零的 lcm=0；sum 接受 number 数组，空数组和为零。sqrt 对非负精确有理平方数返回精确结果，使用整数牛顿迭代及平方校验；负数或无理数结果触发明确 trap，目前没有静默近似。超越函数、近似精度模型及其常量尚待实现。
 
 显式链接的用户 `math.*` 函数按原有模块和重载规则优先解析，只有调用名称与参数数量找不到用户定义时才使用数学内置函数；保留此前用户模块兼容性。
+
+### P3m 当前数组标准库
+
+`array.append(a,value)`、`array.insert(a,index,value)`、`array.remove(a,index)`、`array.slice(a,start,end)`（左闭右开）、`array.concat(a,b)`、`array.reverse(a)`、`array.contains(a,value)`、`array.indexOf(a,value)`（首次匹配索引，未找到返回 -1）、`array.sort(a)` 已支持。插入允许 index 等于长度，删除需要有效已有索引。修改型函数返回新数组值，保留原值语义，允许复用不可变空或单元素数组。查找按语言原本的结构相等、精确数值相等或对象身份进行，保持同质元素类型；排序当前接受 number 数组，采用稳定自底向上归并排序，O(n log n) 次比较。边界、堆容量和数字精度沿用原始安全规则。map/filter 因函数值语义尚未完成，仍待后续实现。
