@@ -79,4 +79,12 @@ expected=$(python3 tests/division_cases.py "$TMP/div-random.vir")
 check arm64-virt-runtime "$TMP/div-random.vir" "$expected" 16384
 check arm64-virt-runtime examples/numbers/division-pressure.vir '25\n24\n340282366920938463463374607431768211456' 4096
 printf '%s\n' 'a=340282366920938463463374607431768211457; io.println(a/2)' > "$TMP/div-inexact.vir"
-check arm64-virt-runtime "$TMP/div-inexact.vir" 'Virel trap: integer, division or stack safety violation'
+check arm64-virt-runtime "$TMP/div-inexact.vir" '340282366920938463463374607431768211457/2'
+check arm64-virt-runtime examples/numbers/rational.vir "$(python3 tests/rational_expected.py)"
+expected=$(python3 tests/rational_cases.py "$TMP/rational-random.vir")
+check arm64-virt-runtime "$TMP/rational-random.vir" "$expected" 32768
+check arm64-virt-runtime examples/numbers/rational-pressure.vir 'true\n[20/3, 4, 20/7]\nBox { a: 21/10, values: [1/5, 3/10] }\ntrue\ntrue' 4096
+printf '%s\n' 'x=0.5; y=0; io.println(x/y)' > "$TMP/rational-zero.vir"
+check arm64-virt-runtime "$TMP/rational-zero.vir" 'Virel trap: integer, division or stack safety violation'
+printf '%s\n' 'io.println(1/2); io.println(0.1+0.2==0.3); io.println(1==1.0)' > "$TMP/static-rational.vir"
+check arm64-virt "$TMP/static-rational.vir" '1/2\ntrue\ntrue'

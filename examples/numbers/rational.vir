@@ -1,0 +1,22 @@
+const RATE=0.1
+class Entry { value=0.125 }
+func add(a,b) { return a+b }
+a=RATE
+b=0.2
+c=add(a,b)
+io.println(c)
+io.println(c==0.3)
+io.println(1==1.0)
+x=5
+y=2
+io.println(x/y)
+io.println(x/y+y/x)
+io.println((-1.25)**(-2))
+io.println(1.2e-3)
+io.println(1.2e3)
+io.println(0.1+0.2==0.3)
+p=new Entry()
+p.value+=0.125
+io.println(p)
+io.println([0.25,1]==[p.value,1.0])
+io.println({"a":0.1}=={"a":1/10})

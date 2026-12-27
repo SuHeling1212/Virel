@@ -1,6 +1,7 @@
 import java.nio.file.*;
 import java.nio.*;
 import java.math.BigInteger;
+import java.math.BigDecimal;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -16,6 +17,9 @@ public final class Virelc {
         final boolean located;
         Diagnostic(int line,int col,String msg){super(line+":"+col+": "+msg);located=false;}
         Diagnostic(Tok t,String msg){super((t.source.isEmpty()?"":t.source+":")+t.line+":"+t.col+": "+msg);located=!t.source.isEmpty();}
+    }
+    record Fraction(BigInteger numerator,BigInteger denominator){
+        @Override public String toString(){return numerator+"/"+denominator;}
     }
     static final class Lexer {
         final String s; int i,line=1,col=1;
@@ -131,27 +135,57 @@ public final class Virelc {
         }
         void print(String s){for(byte b:s.getBytes(StandardCharsets.UTF_8))putByte(b);}
         void halt(){emit(0xd503205f);emit(0x17ffffff);halted=true;}
+        boolean numeric(Object v){return v instanceof BigInteger||v instanceof Fraction;}
+        Fraction parts(Object v,Node n){
+            if(v instanceof BigInteger x)return new Fraction(x,BigInteger.ONE);
+            if(v instanceof Fraction x)return x;
+            throw unsupported(n,"expected number");
+        }
+        Object exact(BigInteger a,BigInteger b,Node n){
+            if(b.signum()==0)throw unsupported(n,"division by zero");
+            if(b.signum()<0){a=a.negate();b=b.negate();}
+            if(a.signum()==0)return BigInteger.ZERO;
+            BigInteger gcd=a.gcd(b);a=bounded(a.divide(gcd),n);b=bounded(b.divide(gcd),n);
+            return b.equals(BigInteger.ONE)?a:new Fraction(a,b);
+        }
+        Object parseNumber(Node n){
+            try{
+                String v=n.value;
+                if(v.startsWith("0x")||v.startsWith("0X"))return bounded(new BigInteger(v.substring(2),16),n);
+                if(v.indexOf('/')>=0){String[] p=v.split("/",-1);return exact(new BigInteger(p[0]),new BigInteger(p[1]),n);}
+                if(v.indexOf('.')<0&&v.indexOf('e')<0&&v.indexOf('E')<0)return bounded(new BigInteger(v),n);
+                BigDecimal d=new BigDecimal(v);long scale=d.scale();
+                if(Math.abs(scale)>300000||d.unscaledValue().bitLength()>1000000)throw unsupported(n,"decimal literal exceeds compile-time size budget");
+                BigInteger unscaled=d.unscaledValue();
+                return scale>=0?exact(unscaled,BigInteger.TEN.pow((int)scale),n):bounded(unscaled.multiply(BigInteger.TEN.pow((int)-scale)),n);
+            }catch(NumberFormatException e){throw unsupported(n,"invalid exact numeric literal");}
+        }
+        Object negate(Object v,Node n){Fraction x=parts(v,n);return exact(x.numerator.negate(),x.denominator,n);}
         Object evaluate(Node n){
             return switch(n.tag){
-                case "number" -> {try{yield n.value.startsWith("0x")||n.value.startsWith("0X")?new BigInteger(n.value.substring(2),16):new BigInteger(n.value);}catch(NumberFormatException e){throw unsupported(n,"P2 supports exact integer literals only");}}
+                case "number" -> parseNumber(n);
                 case "string" -> n.value;
-                case "boolean" -> n.value.equals("true");
+                case "boolean" -> Boolean.valueOf(n.value);
                 case "name" -> {if(!constants.containsKey(n.value))throw unsupported(n,"unknown compile-time constant: "+n.value);yield constants.get(n.value);}
-                case "unary" -> {Object a=evaluate(n.children.get(0));yield switch(n.value){case "+"->integer(a,n);case "-"->integer(a,n).negate();case "!","not"->!bool(a,n);default->throw unsupported(n,"unsupported unary operation: "+n.value);};}
+                case "unary" -> {Object a=evaluate(n.children.get(0));yield switch(n.value){case "+"->{parts(a,n);yield a;}case "-"->negate(a,n);case "!","not"->!bool(a,n);default->throw unsupported(n,"unsupported unary operation: "+n.value);};}
                 case "binary" -> {
                     Object a=evaluate(n.children.get(0));
                     if(n.value.equals("and")&&!bool(a,n))yield false;
                     if(n.value.equals("or")&&bool(a,n))yield true;
                     Object b=evaluate(n.children.get(1));
                     if(n.value.equals("+")&&(a instanceof String||b instanceof String))yield a.toString()+b.toString();
-                    if(n.value.equals("==")||n.value.equals("!=")){if(a.getClass()!=b.getClass())throw unsupported(n,"equality requires matching types");yield n.value.equals("==")==a.equals(b);}
+                    if(n.value.equals("==")||n.value.equals("!=")){if(a.getClass()!=b.getClass()&&!(numeric(a)&&numeric(b)))throw unsupported(n,"equality requires matching types");yield n.value.equals("==")==a.equals(b);}
                     if(n.value.equals("and")||n.value.equals("or"))yield bool(b,n);
-                    BigInteger x=integer(a,n),y=integer(b,n);yield switch(n.value){
-                        case "+"->bounded(x.add(y),n);case "-"->bounded(x.subtract(y),n);case "*"->bounded(x.multiply(y),n);
-                        case "/"->{if(y.signum()==0)throw unsupported(n,"division by zero");BigInteger[] qr=x.divideAndRemainder(y);if(qr[1].signum()!=0)throw unsupported(n,"non-integer division is not implemented in P2");yield qr[0];}
-                        case "%"->{if(y.signum()==0)throw unsupported(n,"division by zero");if(x.signum()<0||y.signum()<0)throw unsupported(n,"negative remainder semantics pending");yield x.remainder(y);}
-                        case "**"->{if(y.signum()<0||y.bitLength()>20||y.compareTo(BigInteger.valueOf(4096))>0)throw unsupported(n,"compile-time power budget exceeded");int k=y.intValueExact();if((long)x.bitLength()*k>1_000_000)throw unsupported(n,"compile-time power size budget exceeded");yield bounded(x.pow(k),n);}
-                        case "<"->x.compareTo(y)<0;case ">"->x.compareTo(y)>0;case "<="->x.compareTo(y)<=0;case ">="->x.compareTo(y)>=0;
+                    Fraction x=parts(a,n),y=parts(b,n);
+                    BigInteger p=x.numerator,q=x.denominator,r=y.numerator,t=y.denominator;
+                    yield switch(n.value){
+                        case "+"->exact(p.multiply(t).add(r.multiply(q)),q.multiply(t),n);
+                        case "-"->exact(p.multiply(t).subtract(r.multiply(q)),q.multiply(t),n);
+                        case "*"->exact(p.multiply(r),q.multiply(t),n);
+                        case "/"->exact(p.multiply(t),q.multiply(r),n);
+                        case "%"->{BigInteger m=integer(a,n),k=integer(b,n);if(k.signum()==0)throw unsupported(n,"division by zero");if(m.signum()<0||k.signum()<0)throw unsupported(n,"negative remainder semantics pending");yield m.remainder(k);}
+                        case "**"->{BigInteger exp=integer(b,n);if(exp.abs().compareTo(BigInteger.valueOf(4096))>0)throw unsupported(n,"compile-time power budget exceeded");int k=exp.abs().intValueExact();if((long)Math.max(p.bitLength(),q.bitLength())*k>1000000)throw unsupported(n,"compile-time power size budget exceeded");yield exp.signum()<0?exact(q.pow(k),p.pow(k),n):exact(p.pow(k),q.pow(k),n);}
+                        case "<"->p.multiply(t).compareTo(r.multiply(q))<0;case ">"->p.multiply(t).compareTo(r.multiply(q))>0;case "<="->p.multiply(t).compareTo(r.multiply(q))<=0;case ">="->p.multiply(t).compareTo(r.multiply(q))>=0;
                         default->throw unsupported(n,"unsupported binary operator: "+n.value);
                     };
                 }
@@ -192,11 +226,12 @@ public final class Virelc {
         static void tests(){
             byte[] payload=new Arm64().image(parse("const n=2**3\nif (n==8) { io.println(\"Hello\") }"));ByteBuffer b=ByteBuffer.wrap(elf(payload)).order(ByteOrder.LITTLE_ENDIAN);
             eq(b.getInt(0),0x464c457f);eq((int)b.getShort(18),183);eq(b.getLong(24),LOAD);eq(b.getLong(96),(long)payload.length);eq(ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).getInt(payload.length-4),0x17ffffff);
-            for(String bad:List.of("x=1","while true { io.println(1) }","io.println(1/2)","io.println(unknown)","io.println(1/0)")){try{new Arm64().image(parse(bad));throw new AssertionError("accepted unsupported program: "+bad);}catch(Diagnostic ok){}}
+            for(String bad:List.of("x=1","while true { io.println(1) }","io.println(unknown)","io.println(1/0)")){try{new Arm64().image(parse(bad));throw new AssertionError("accepted unsupported program: "+bad);}catch(Diagnostic ok){}}
+            new Arm64().image(parse("io.println(1/2); io.println(0.1+0.2==0.3)"));
             System.out.println("P2: ELF structural and explicit rejection tests passed (not an emulator execution)");
         }
     }
-    /** Checked integer/boolean runtime bootstrap; P3 will replace the bounded integer representation. */
+    /** Freestanding, checked native runtime backend. */
     static final class RuntimeArm64 {
         static final long STACK_TOP=0x41000000L, STACK_BOTTOM=0x40f00000L, HEAP_START=0x42000000L, HEAP_END=0x43000000L;
         static final long BITMAP_START=0x43000000L, MARK_START=0x44000000L, MARK_END=0x44800000L;
@@ -306,7 +341,7 @@ public final class Virelc {
             byte[] bytes=mag.toByteArray();
             for(int i=0;i<limbs;i++){long word=0;for(int j=0;j<4;j++){int at=bytes.length-1-4*i-j;if(at>=0)word|=(bytes[at]&255L)<<(8*j);}imm(1,word);imm(2,16+8L*i);add(2,0,2);st(1,2,0);}
         }
-        Ty value(Object v,Node n){if(v instanceof BigInteger x){numberLiteral(x,n);return Ty.INT;}if(v instanceof Boolean q){imm(0,q?1:0);return Ty.BOOL;}if(v instanceof String str){stringLiteral(str,n);return Ty.STRING;}throw error(n,"runtime object not implemented");}
+        Ty value(Object v,Node n){if(v instanceof BigInteger x){numberLiteral(x,n);return Ty.INT;}if(v instanceof Fraction f){numberLiteral(f.numerator,n);push(0);numberLiteral(f.denominator,n);push(0);imm(0,2);call("alloc_array");pop(2);pop(1);st(31,0,0);st(1,0,8);st(2,0,16);return Ty.INT;}if(v instanceof Boolean q){imm(0,q?1:0);return Ty.BOOL;}if(v instanceof String str){stringLiteral(str,n);return Ty.STRING;}throw error(n,"runtime object not implemented");}
         Ty expr(Node n){return switch(n.tag){
             case "number" -> value(a.evaluate(n),n);
             case "boolean" -> value(Boolean.valueOf(n.value),n);
@@ -421,7 +456,7 @@ public final class Virelc {
             if(n.tag.equals("new"))return namedClass(n).type;
             if(n.tag.equals("array")){Ty e=null;for(Node c:n.children)e=arrayElement(e,defaultFieldType(c),c);return arrayOf(e==null?Ty.INT:e,n);}
             if(n.tag.equals("map")){Ty v=null;for(Node pair:n.children){require(defaultFieldType(pair.children.get(0)),Ty.STRING,pair);v=arrayElement(v,defaultFieldType(pair.children.get(1)),pair);}return mapOf(v==null?Ty.INT:v,n);}
-            Object v=a.evaluate(n);if(v instanceof BigInteger)return Ty.INT;if(v instanceof Boolean)return Ty.BOOL;if(v instanceof String)return Ty.STRING;throw error(n,"unsupported field default");
+            Object v=a.evaluate(n);if(a.numeric(v))return Ty.INT;if(v instanceof Boolean)return Ty.BOOL;if(v instanceof String)return Ty.STRING;throw error(n,"unsupported field default");
         }
         Node syntheticSuper(Node at){
             Node self=new Node("name","this",at.at,List.of());
@@ -566,7 +601,7 @@ public final class Virelc {
                 require(load(x.value,x),Ty.INT,x);if(n.tag.equals("postfix"))push(0);
                 mov(1,0);numberLiteral(1);bop(op.equals("++")?"+":"-",Ty.INT,Ty.INT,n);bind(x.value,Ty.INT,x);if(n.tag.equals("postfix"))pop(0);return Ty.INT;
             }
-            if(op.equals("-")&&x.tag.equals("number"))return value(a.integer(a.evaluate(x),x).negate(),n);
+            if(op.equals("-")&&x.tag.equals("number"))return value(a.negate(a.evaluate(x),n),n);
             Ty t=expr(x);if(op.equals("#")){if(t.element==null&&t.mapValue==null&&t!=Ty.STRING)throw error(n,"length requires collection or string");ld(0,0,0);if(t.mapValue!=null){imm(1,2);udiv(0,0,1);}call("num_encode");return Ty.INT;}switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);imm(1,1);imm(2,1);call("num_addsub");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
         }
         Ty binary(Node n){String op=n.value;Ty l=expr(n.children.get(0));
@@ -652,7 +687,7 @@ public final class Virelc {
             final Unit owner;final Map<String,Ty> vars=new LinkedHashMap<>();Ty result;Klass defaultOwner;
             Infer(Unit u){owner=u;if(u.function!=null)for(int i=0;i<u.args.size();i++)vars.put(u.function.params.get(i).value,u.args.get(i));}
             void tick(Node n){if(--inferenceBudget<0)throw error(n,"type inference budget exceeded");}
-            Ty constant(Object v,Node n){if(v instanceof BigInteger)return Ty.INT;if(v instanceof Boolean)return Ty.BOOL;if(v instanceof String)return Ty.STRING;throw error(n,"runtime object not implemented");}
+            Ty constant(Object v,Node n){if(a.numeric(v))return Ty.INT;if(v instanceof Boolean)return Ty.BOOL;if(v instanceof String)return Ty.STRING;throw error(n,"runtime object not implemented");}
             void put(String k,Ty t,Node n){if(t==Ty.VOID)throw error(n,"cannot bind a void result");Ty old=vars.get(k);vars.put(k,old!=null&&assignable(t,old)?old:merge(old,t,n,"type for "+k));}
             Ty expression(Node n){
                 tick(n);return switch(n.tag){
@@ -931,11 +966,11 @@ public final class Virelc {
             for(Ty t:printers)for(Ty e=childType(t);e!=null&&childType(e)!=null;e=childType(e))arrayPrintLabel(e);
             for(var entry:arrayEqLabels.entrySet()){
                 Ty element=entry.getKey().element;String loop=fresh("eqloop"),no=fresh("eqno"),yes=fresh("eqyes"),done=fresh("eqdone");
-                label(entry.getValue());push(30);push(19);push(20);push(21);mov(19,0);mov(20,1);
+                label(entry.getValue());push(30);push(0);push(1);push(19);push(20);push(21);mov(19,0);mov(20,1);
                 ld(21,19,0);ld(2,20,0);cmp(21,2);bc(NE,no);addi(19,19,8);addi(20,20,8);
                 label(loop);zeroCmp(21);bc(EQ,yes);ld(0,19,0);ld(1,20,0);call(element==Ty.INT?"num_equal":equalLabel(element));zeroCmp(0);bc(EQ,no);
                 addi(19,19,8);addi(20,20,8);subi(21,21,1);branch(loop);
-                label(no);imm(0,0);branch(done);label(yes);imm(0,1);label(done);pop(21);pop(20);pop(19);pop(30);emit(0xd65f03c0);
+                label(no);imm(0,0);branch(done);label(yes);imm(0,1);label(done);pop(21);pop(20);pop(19);addi(31,31,32);pop(30);emit(0xd65f03c0);
             }
             for(var entry:arrayPrintLabels.entrySet()){
                 Ty element=entry.getKey().element;
@@ -985,10 +1020,10 @@ public final class Virelc {
         void typedMapRuntime(){
             for(var entry:mapEqLabels.entrySet()){
                 Ty v=entry.getKey().mapValue;String loop=fresh("map_eq_loop"),yes=fresh("map_eq_yes"),no=fresh("map_eq_no"),done=fresh("map_eq_done");
-                label(entry.getValue());push(30);push(19);push(20);push(21);mov(19,0);mov(20,1);ld(21,19,0);ld(2,20,0);cmp(21,2);bc(NE,no);addi(20,20,8);
+                label(entry.getValue());push(30);push(0);push(1);push(19);push(20);push(21);mov(19,0);mov(20,1);ld(21,19,0);ld(2,20,0);cmp(21,2);bc(NE,no);addi(20,20,8);
                 label(loop);zeroCmp(21);bc(EQ,yes);mov(0,19);ld(1,20,0);call("map_find");zeroCmp(0);bc(MI,no);imm(3,8);madd(0,0,3,19);ld(0,0,16);ld(1,20,8);
                 if(v==Ty.INT||v==Ty.STRING||childType(v)!=null){call(v==Ty.INT?"num_equal":equalLabel(v));zeroCmp(0);bc(EQ,no);}else{cmp(0,1);bc(NE,no);}
-                addi(20,20,16);subi(21,21,2);branch(loop);label(no);imm(0,0);branch(done);label(yes);imm(0,1);label(done);pop(21);pop(20);pop(19);pop(30);emit(0xd65f03c0);
+                addi(20,20,16);subi(21,21,2);branch(loop);label(no);imm(0,0);branch(done);label(yes);imm(0,1);label(done);pop(21);pop(20);pop(19);addi(31,31,32);pop(30);emit(0xd65f03c0);
             }
             for(var entry:mapPrintLabels.entrySet()){
                 Ty v=entry.getKey().mapValue;String loop=fresh("map_print_loop"),done=fresh("map_print_done"),limit=fresh("map_print_limit"),depth=fresh("map_print_depth"),exit=fresh("map_print_exit");
@@ -1034,7 +1069,7 @@ public final class Virelc {
             label("str_found");mov(0,5);emit(0xd65f03c0);label("str_notfound");imm(0,-1);emit(0xd65f03c0);
 
             // Decimal conversion via unsigned magnitude, including signed i64 minimum.
-            label("int_to_string");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"big_to_string");emit(0x9341fc00);label("raw_to_string");mov(10,0);mov(11,30);imm(12,0);zeroCmp(10);bc(GE,"intstr_magnitude");sub(10,31,10);imm(12,1);
+            label("int_to_string");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"num_string_box");asr1(0,0);branch("raw_to_string");label("num_string_box");ld(2,0,0);zeroCmp(2);bc(EQ,"rat_to_string");branch("big_to_string");label("raw_to_string");mov(10,0);mov(11,30);imm(12,0);zeroCmp(10);bc(GE,"intstr_magnitude");sub(10,31,10);imm(12,1);
             label("intstr_magnitude");imm(13,1);mov(14,10);imm(6,10);
             label("intstr_count");udiv(14,14,6);zeroCmp(14);bc(EQ,"intstr_alloc");addi(13,13,1);branch("intstr_count");
             label("intstr_alloc");add(0,13,12);call("alloc_array");ld(14,0,0);imm(3,8);madd(14,14,3,0);imm(6,10);
@@ -1080,7 +1115,7 @@ public final class Virelc {
             label("num_cmp_mag");ld(2,1,8);ld(3,0,8);cmp(2,3);bc(HI,"num_cmp_gt");bc(LO,"num_cmp_lt");
             label("num_cmp_loop");zeroCmp(2);bc(EQ,"num_cmp_eq");subi(2,2,1);imm(3,8);madd(4,2,3,1);madd(5,2,3,0);ld(4,4,16);ld(5,5,16);cmp(4,5);bc(HI,"num_cmp_gt");bc(LO,"num_cmp_lt");branch("num_cmp_loop");
             label("num_cmp_gt");imm(0,1);emit(0xd65f03c0);label("num_cmp_lt");imm(0,-1);emit(0xd65f03c0);label("num_cmp_eq");imm(0,0);emit(0xd65f03c0);
-            label("num_compare");imm(2,1);andReg(3,0,2);andReg(4,1,2);zeroCmp(3);bc(EQ,"num_compare_right_box");zeroCmp(4);bc(EQ,"num_compare_left_only");
+            label("int_compare");imm(2,1);andReg(3,0,2);andReg(4,1,2);zeroCmp(3);bc(EQ,"num_compare_right_box");zeroCmp(4);bc(EQ,"num_compare_left_only");
             cmp(1,0);bc(GT,"num_cmp_gt");bc(LT,"num_cmp_lt");branch("num_cmp_eq");
             label("num_compare_left_only");ld(0,1,0);emit(0xd65f03c0);
             label("num_compare_right_box");zeroCmp(4);bc(EQ,"num_compare_both_box");ld(0,0,0);sub(0,31,0);emit(0xd65f03c0);
@@ -1088,13 +1123,13 @@ public final class Virelc {
             label("num_compare_same_sign");push(30);push(2);call("num_cmp_mag");pop(2);zeroCmp(2);bc(GE,"num_compare_result");sub(0,31,0);
             label("num_compare_result");pop(30);emit(0xd65f03c0);
             label("num_equal");push(30);call("num_compare");zeroCmp(0);cset(0,EQ);pop(30);emit(0xd65f03c0);
-            bigAddRuntime();bigMultiplyRuntime();bigStringRuntime();bigDivisionRuntime();bigPowerRuntime();
+            bigAddRuntime();bigMultiplyRuntime();bigStringRuntime();bigDivisionRuntime();bigPowerRuntime();rationalRuntime();
         }
         void saveBig(){push(30);for(int r=19;r<=27;r++)push(r);}
         void restoreBig(){for(int r=27;r>=19;r--)pop(r);pop(30);emit(0xd65f03c0);}
         // x1 left, x0 right, x2=0 add / 1 subtract.
         void bigAddRuntime(){
-            label("num_addsub");imm(3,1);andReg(4,0,3);andReg(5,1,3);andReg(4,4,5);zeroCmp(4);bc(EQ,"num_add_big");
+            label("int_addsub");imm(3,1);andReg(4,0,3);andReg(5,1,3);andReg(4,4,5);zeroCmp(4);bc(EQ,"num_add_big");
             asr1(3,1);asr1(4,0);zeroCmp(2);bc(NE,"num_sub_small");add(0,3,4);branch("num_encode");
             label("num_sub_small");sub(0,3,4);branch("num_encode");
             label("num_add_big");saveBig();mov(19,1);mov(20,0);mov(27,2);mov(0,19);call("num_box");mov(19,0);mov(0,20);call("num_box");mov(20,0);
@@ -1116,7 +1151,7 @@ public final class Virelc {
             label("num_add_finish");mov(0,25);call("num_normalize");label("num_add_return");restoreBig();
         }
         void bigMultiplyRuntime(){
-            label("num_mul");imm(2,1);andReg(3,0,2);andReg(4,1,2);andReg(3,3,4);zeroCmp(3);bc(EQ,"num_mul_big");
+            label("int_mul");imm(2,1);cmp(0,2);bc(EQ,"int_mul_zero");cmp(1,2);bc(EQ,"int_mul_zero");imm(2,3);cmp(0,2);bc(EQ,"int_mul_left");cmp(1,2);bc(EQ,"int_mul_right");imm(2,1);andReg(3,0,2);andReg(4,1,2);andReg(3,3,4);zeroCmp(3);bc(EQ,"num_mul_big");
             asr1(2,1);asr1(3,0);madd(4,2,3,31);emit(0x9b407c00|(3<<16)|(2<<5)|5);emit(0x937ffc00|(4<<5)|6);cmp(5,6);bc(NE,"num_mul_big");mov(0,4);branch("num_encode");
             label("num_mul_big");saveBig();mov(19,1);mov(20,0);mov(0,19);call("num_box");mov(19,0);mov(0,20);call("num_box");mov(20,0);
             ld(21,19,8);ld(22,20,8);ld(3,19,0);ld(4,20,0);madd(23,3,4,31);
@@ -1125,10 +1160,10 @@ public final class Virelc {
             label("num_mul_inner");cmp(26,22);bc(HS,"num_mul_carry");madd(9,26,7,20);ld(10,9,16);add(11,25,26);madd(9,11,7,24);ld(11,9,16);
             madd(12,8,10,11);add(12,12,27);imm(13,1L<<32);udiv(27,12,13);imm(13,0xffffffffL);andReg(12,12,13);st(12,9,16);addi(26,26,1);branch("num_mul_inner");
             label("num_mul_carry");add(11,25,22);madd(9,11,7,24);st(27,9,16);addi(25,25,1);branch("num_mul_outer");
-            label("num_mul_done");mov(0,24);call("num_normalize");restoreBig();
+            label("num_mul_done");mov(0,24);call("num_normalize");restoreBig();label("int_mul_zero");imm(0,1);emit(0xd65f03c0);label("int_mul_left");mov(0,1);label("int_mul_right");emit(0xd65f03c0);
         }
         void bigStringRuntime(){
-            label("print_big_num");push(30);call("big_to_string");call("printstring");pop(30);emit(0xd65f03c0);
+            label("print_big_num");push(30);call("int_to_string");call("printstring");pop(30);emit(0xd65f03c0);
             label("big_to_string");saveBig();mov(19,0);ld(20,19,8);ld(21,19,0);mov(0,20);call("alloc_array");mov(22,0);imm(25,0);
             label("big_str_copy");cmp(25,20);bc(HS,"big_str_alloc");imm(3,8);madd(4,25,3,19);ld(5,4,16);madd(4,25,3,22);st(5,4,8);addi(25,25,1);branch("big_str_copy");
             label("big_str_alloc");imm(3,10);madd(0,20,3,31);addi(0,0,1);call("alloc_array");mov(23,0);imm(24,0);
@@ -1144,12 +1179,12 @@ public final class Virelc {
         // Binary long division using private mutable quotient/remainder magnitudes.
         // Source remainder retains the bootstrap's nonnegative-operand restriction.
         void bigDivisionRuntime(){
-            label("num_divrem");imm(3,1);cmp(0,3);bc(EQ,"trap");andReg(4,0,3);andReg(5,1,3);andReg(4,4,5);zeroCmp(4);bc(EQ,"num_div_big");
-            asr1(3,1);asr1(4,0);zeroCmp(2);bc(EQ,"num_div_small_calc");zeroCmp(3);bc(MI,"trap");zeroCmp(4);bc(MI,"trap");
-            label("num_div_small_calc");emit(0x9ac00c00|(4<<16)|(3<<5)|5);msub(6,5,4,3);zeroCmp(2);bc(NE,"num_rem_small");zeroCmp(6);bc(NE,"trap");mov(0,5);branch("num_encode");
+            label("int_divrem");imm(3,1);cmp(0,3);bc(EQ,"trap");andReg(4,0,3);andReg(5,1,3);andReg(4,4,5);zeroCmp(4);bc(EQ,"num_div_big");
+            asr1(3,1);asr1(4,0);imm(7,1);cmp(2,7);bc(NE,"num_div_small_calc");zeroCmp(3);bc(MI,"trap");zeroCmp(4);bc(MI,"trap");
+            label("num_div_small_calc");emit(0x9ac00c00|(4<<16)|(3<<5)|5);msub(6,5,4,3);imm(7,1);cmp(2,7);bc(EQ,"num_rem_small");zeroCmp(6);bc(EQ,"num_div_small_exact");imm(7,2);cmp(2,7);bc(NE,"trap");imm(0,0);emit(0xd65f03c0);label("num_div_small_exact");mov(0,5);branch("num_encode");
             label("num_rem_small");mov(0,6);branch("num_encode");
             label("num_div_big");saveBig();mov(19,1);mov(20,0);mov(26,2);mov(0,19);call("num_box");mov(19,0);mov(0,20);call("num_box");mov(20,0);
-            ld(21,19,8);ld(22,20,8);ld(3,19,0);ld(4,20,0);zeroCmp(26);bc(EQ,"num_div_alloc");zeroCmp(3);bc(MI,"trap");zeroCmp(4);bc(MI,"trap");
+            ld(21,19,8);ld(22,20,8);ld(3,19,0);ld(4,20,0);imm(5,1);cmp(26,5);bc(NE,"num_div_alloc");zeroCmp(3);bc(MI,"trap");zeroCmp(4);bc(MI,"trap");
             label("num_div_alloc");addi(0,21,1);call("alloc_array");mov(23,0);ld(3,19,0);ld(4,20,0);madd(3,3,4,31);st(3,23,0);st(21,23,8);
             addi(27,22,1);addi(0,27,1);call("alloc_array");mov(24,0);imm(3,1);st(3,24,0);st(27,24,8);imm(3,32);madd(25,21,3,31);
             label("num_div_bit");zeroCmp(25);bc(EQ,"num_div_finish");subi(25,25,1);
@@ -1162,15 +1197,15 @@ public final class Virelc {
             label("num_div_sub");cmp(8,27);bc(HS,"num_div_set_bit");imm(3,8);madd(9,8,3,24);ld(10,9,16);imm(11,0);cmp(8,22);bc(HS,"num_div_sub_digit");madd(12,8,3,20);ld(11,12,16);
             label("num_div_sub_digit");sub(10,10,11);sub(10,10,7);zeroCmp(10);cset(7,MI);bc(GE,"num_div_sub_store");imm(11,1L<<32);add(10,10,11);label("num_div_sub_store");st(10,9,16);addi(8,8,1);branch("num_div_sub");
             label("num_div_set_bit");imm(3,32);udiv(4,25,3);msub(5,4,3,25);imm(6,1);lslv(5,6,5);imm(6,8);madd(4,4,6,23);ld(7,4,16);orReg(7,7,5);st(7,4,16);branch("num_div_bit");
-            label("num_div_finish");zeroCmp(26);bc(NE,"num_div_remainder");imm(8,0);
-            label("num_div_exact");cmp(8,27);bc(HS,"num_div_quotient");imm(3,8);madd(4,8,3,24);ld(5,4,16);zeroCmp(5);bc(NE,"trap");addi(8,8,1);branch("num_div_exact");
-            label("num_div_quotient");mov(0,23);branch("num_div_normalize");label("num_div_remainder");mov(0,24);
-            label("num_div_normalize");call("num_normalize");restoreBig();
+            label("num_div_finish");imm(3,1);cmp(26,3);bc(EQ,"num_div_remainder");imm(8,0);
+            label("num_div_exact");cmp(8,27);bc(HS,"num_div_quotient");imm(3,8);madd(4,8,3,24);ld(5,4,16);zeroCmp(5);bc(NE,"num_div_inexact");addi(8,8,1);branch("num_div_exact");
+            label("num_div_quotient");mov(0,23);branch("num_div_normalize");label("num_div_remainder");mov(0,24);branch("num_div_normalize");
+            label("num_div_inexact");imm(3,2);cmp(26,3);bc(NE,"trap");imm(0,0);branch("num_div_return");label("num_div_normalize");call("num_normalize");label("num_div_return");restoreBig();
         }
         // Integer exponentiation by squaring. Oversized nontrivial exponents
         // cannot produce a result within the configured finite heap.
         void bigPowerRuntime(){
-            label("num_pow");imm(2,1);cmp(0,2);bc(EQ,"num_pow_one");andReg(3,0,2);zeroCmp(3);bc(EQ,"num_pow_boxed_exp");asr1(3,0);zeroCmp(3);bc(MI,"trap");branch("num_pow_trivial");
+            label("int_pow");imm(2,1);cmp(0,2);bc(EQ,"num_pow_one");andReg(3,0,2);zeroCmp(3);bc(EQ,"num_pow_boxed_exp");asr1(3,0);zeroCmp(3);bc(MI,"trap");branch("num_pow_trivial");
             label("num_pow_boxed_exp");ld(3,0,0);zeroCmp(3);bc(MI,"trap");
             label("num_pow_trivial");imm(3,1);cmp(1,3);bc(EQ,"num_pow_zero");imm(3,3);cmp(1,3);bc(EQ,"num_pow_one");imm(3,-1);cmp(1,3);bc(NE,"num_pow_general");
             imm(2,1);andReg(3,0,2);zeroCmp(3);bc(EQ,"num_pow_parity_box");asr1(3,0);branch("num_pow_parity");label("num_pow_parity_box");ld(3,0,16);
@@ -1181,6 +1216,61 @@ public final class Virelc {
             label("num_pow_loop");zeroCmp(20);bc(EQ,"num_pow_done");imm(3,1);andReg(4,20,3);zeroCmp(4);bc(EQ,"num_pow_half");mov(0,19);mov(1,21);call("num_mul");mov(21,0);
             label("num_pow_half");imm(3,2);udiv(20,20,3);zeroCmp(20);bc(EQ,"num_pow_done");mov(0,19);mov(1,19);call("num_mul");mov(19,0);branch("num_pow_loop");
             label("num_pow_done");mov(0,21);pop(21);pop(20);pop(19);pop(30);emit(0xd65f03c0);
+        }
+        // Rational payloads use a discriminator 0 followed by canonical integer numerator
+        // and denominator, whereas wide integer payloads have sign +1/-1.
+        void ifRat(int r,String dest){
+            String no=fresh("not_fraction");imm(3,1);andReg(4,r,3);zeroCmp(4);bc(NE,no);ld(4,r,0);zeroCmp(4);bc(EQ,dest);label(no);
+        }
+        void rationalRuntime(){
+            label("num_addsub");ifRat(0,"rat_binary");ifRat(1,"rat_binary");branch("int_addsub");
+            label("num_mul");ifRat(0,"rat_multiply");ifRat(1,"rat_multiply");branch("int_mul");label("rat_multiply");imm(2,2);branch("rat_binary");
+            label("num_divrem");zeroCmp(2);bc(NE,"num_mod_only");ifRat(0,"rat_divide");ifRat(1,"rat_divide");
+            imm(3,1);cmp(0,3);bc(EQ,"trap");andReg(4,0,3);andReg(5,1,3);andReg(4,4,5);zeroCmp(4);bc(EQ,"rat_integer_div");
+            asr1(3,1);asr1(4,0);emit(0x9ac00c00|(4<<16)|(3<<5)|5);msub(6,5,4,3);zeroCmp(6);bc(NE,"rat_integer_div");mov(0,5);branch("num_encode");
+            label("rat_integer_div");mov(3,0);mov(0,1);mov(1,3);branch("rat_make");
+            label("num_mod_only");ifRat(0,"trap");ifRat(1,"trap");branch("int_divrem");
+            label("rat_divide");imm(2,3);branch("rat_binary");
+            label("rat_split");ifRat(0,"rat_split_pair");imm(1,3);emit(0xd65f03c0);
+            label("rat_split_pair");ld(1,0,16);ld(0,0,8);emit(0xd65f03c0);
+
+            // rat_make(x0 numerator, x1 denominator) canonicalizes sign and gcd.
+            label("rat_make");saveBig();mov(19,0);mov(20,1);imm(3,1);cmp(20,3);bc(EQ,"trap");cmp(19,3);bc(EQ,"rat_make_zero");
+            mov(1,20);imm(0,1);call("int_compare");zeroCmp(0);bc(GE,"rat_make_sign_ok");
+            imm(1,1);mov(0,19);imm(2,1);call("int_addsub");mov(19,0);imm(1,1);mov(0,20);imm(2,1);call("int_addsub");mov(20,0);
+            label("rat_make_sign_ok");imm(3,3);cmp(20,3);bc(EQ,"rat_make_integer");
+            mov(1,19);mov(0,20);imm(2,2);call("int_divrem");zeroCmp(0);bc(NE,"rat_make_done");
+            mov(1,19);imm(0,1);call("int_compare");zeroCmp(0);bc(GE,"rat_gcd_positive");
+            imm(1,1);mov(0,19);imm(2,1);call("int_addsub");mov(21,0);branch("rat_gcd_start");
+            label("rat_gcd_positive");mov(21,19);
+            label("rat_gcd_start");mov(22,20);
+            label("rat_gcd_loop");imm(3,1);cmp(22,3);bc(EQ,"rat_gcd_done");mov(1,21);mov(0,22);imm(2,1);call("int_divrem");mov(21,22);mov(22,0);branch("rat_gcd_loop");
+            label("rat_gcd_done");imm(3,3);cmp(21,3);bc(EQ,"rat_make_alloc");
+            mov(1,19);mov(0,21);imm(2,0);call("int_divrem");mov(19,0);mov(1,20);mov(0,21);imm(2,0);call("int_divrem");mov(20,0);
+            imm(3,3);cmp(20,3);bc(EQ,"rat_make_integer");
+            label("rat_make_alloc");imm(0,2);call("alloc_array");st(31,0,0);st(19,0,8);st(20,0,16);branch("rat_make_done");
+            label("rat_make_zero");imm(0,1);branch("rat_make_done");label("rat_make_integer");mov(0,19);label("rat_make_done");restoreBig();
+
+            label("rat_binary");saveBig();mov(24,0);mov(23,2);mov(0,1);call("rat_split");mov(19,0);mov(20,1);mov(0,24);call("rat_split");mov(21,0);mov(22,1);
+            imm(3,2);cmp(23,3);bc(EQ,"rat_binary_mul");bc(HI,"rat_binary_div");
+            mov(1,19);mov(0,22);call("int_mul");mov(24,0);mov(1,21);mov(0,20);call("int_mul");mov(1,24);mov(2,23);call("int_addsub");mov(24,0);mov(1,20);mov(0,22);call("int_mul");branch("rat_binary_make");
+            label("rat_binary_mul");mov(1,19);mov(0,21);call("int_mul");mov(24,0);mov(1,20);mov(0,22);call("int_mul");branch("rat_binary_make");
+            label("rat_binary_div");mov(1,19);mov(0,22);call("int_mul");mov(24,0);mov(1,20);mov(0,21);call("int_mul");
+            label("rat_binary_make");mov(1,0);mov(0,24);call("rat_make");restoreBig();
+
+            label("num_compare");ifRat(0,"rat_compare");ifRat(1,"rat_compare");branch("int_compare");
+            label("rat_compare");saveBig();mov(24,0);mov(0,1);call("rat_split");mov(19,0);mov(20,1);mov(0,24);call("rat_split");mov(21,0);mov(22,1);
+            mov(1,19);mov(0,22);call("int_mul");mov(24,0);mov(1,21);mov(0,20);call("int_mul");mov(1,24);call("int_compare");restoreBig();
+
+            label("num_pow");ifRat(0,"trap");ifRat(1,"rat_power");
+            imm(2,1);andReg(3,0,2);zeroCmp(3);bc(EQ,"rat_pow_check_box");asr1(3,0);branch("rat_pow_check_sign");label("rat_pow_check_box");ld(3,0,0);
+            label("rat_pow_check_sign");zeroCmp(3);bc(MI,"rat_power");branch("int_pow");
+            label("rat_power");saveBig();mov(21,0);mov(0,1);call("rat_split");mov(19,0);mov(20,1);
+            mov(1,21);imm(0,1);call("int_compare");zeroCmp(0);bc(GE,"rat_power_positive");
+            imm(1,1);mov(0,21);imm(2,1);call("int_addsub");mov(21,0);mov(3,19);mov(19,20);mov(20,3);
+            label("rat_power_positive");mov(1,19);mov(0,21);call("int_pow");mov(22,0);mov(1,20);mov(0,21);call("int_pow");mov(1,0);mov(0,22);call("rat_make");restoreBig();
+
+            label("rat_to_string");push(30);push(19);push(20);push(21);ld(19,0,8);ld(20,0,16);mov(0,19);call("int_to_string");mov(21,0);imm(0,'/');call("string_from_cp");mov(1,21);call("string_concat");mov(21,0);mov(0,20);call("int_to_string");mov(1,21);call("string_concat");pop(21);pop(20);pop(19);pop(30);emit(0xd65f03c0);
         }
         void runtime(){
             label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);

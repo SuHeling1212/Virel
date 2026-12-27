@@ -177,3 +177,14 @@ The independent Python integer oracle checks 23 seeded boundary and random opera
 ```
 
 Division and remainder now use compact integer fast paths or private multi-limb binary long division. Exact division of arbitrary signed integers returns a normalized integer, including the former i64 overflow case `-9223372036854775808 / -1`. Remainder accepts nonnegative operands; zero divisors and non-integral quotient requests still trap at this milestone. Integer `**` uses exponentiation by squaring for nonnegative exponents, with resource checks and exact handling of the trivial bases 0, 1, and -1. Negative exponents are deferred until rationals. The runtime's initial long-division implementation is correct for the tested cases but does not yet use asymptotically faster algorithms. Tests compare against independent Python integer results and include a 4 KiB heap GC workload. Fractional literals and rational division are still pending.
+
+## P3i4: canonical exact rational numbers
+
+```sh
+./virelc --target arm64-virt-runtime examples/numbers/rational.vir -o build/rational.elf
+./tests/rational.sh
+```
+
+Integer and finite decimal/scientific literals share a single exact number type. Non-integral division returns a canonical signed numerator and positive denominator reduced by the Euclidean algorithm. A denominator of one collapses to the existing integer representation. Addition, subtraction, multiplication, division, negation, comparisons, equality, and integer powers (including negative powers for nonzero bases) preserve exact values. `1 == 1.0` and `0.1 + 0.2 == 0.3` are true in both compile-time and native runtime execution. `string(number)` and printing use exact reduced fraction notation for non-integral values (e.g. `3/10`), not approximate floating point. Fractional indexes and code points trap; remainder and exponents require integer operands, remainder still requires nonnegative operands. Division by zero and zero raised to a negative exponent trap.
+
+The native implementation stores rational numerator and denominator as hidden tagged/boxed numbers in a GC-managed immutable payload. Allocation roots during comparison, printing and arithmetic are preserved. The independent Python Fraction oracle tests 14 operand quadruples, and a 4 KiB heap exercises repeated rational operations through collections and objects. Current arithmetic uses cross-products and ordinary Euclidean gcd, not optimized cancellation/large-number algorithms. Compiler constant folding has a 1,000,000-bit value budget and bounded decimal scale/exponent work. Approximate transcendental arithmetic, runtime bitwise operations and the full math/library surface remain pending.

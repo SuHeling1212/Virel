@@ -36,7 +36,6 @@ checktrap() {
   python3 tests/check_elf.py "$TMP/trap.elf" 'Virel trap: integer, division or stack safety violation'
 }
 checktrap 'x=1; io.println(x/0)'
-checktrap 'x=5; io.println(x/2)'
 checktrap 'func recurse(n) { if n<0 { return 0 }; return recurse(n+1) }; io.println(recurse(0))'
 reject() {
   printf '%s\n' "$1" > "$TMP/bad.vir"
@@ -78,3 +77,5 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/wide.sh
 
 ./tests/division.sh
+
+./tests/rational.sh
