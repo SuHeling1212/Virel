@@ -1,0 +1,14 @@
+func sum(i) {
+    s=0
+    while i<10001 {
+        s=s+i
+        i++
+    }
+    return s
+}
+clock=hardware.register("CNTVCT_EL0")
+start=clock.read()
+result=sum(1)
+elapsed=clock.read()-start
+io.println(result)
+io.println(elapsed)

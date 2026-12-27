@@ -47,3 +47,27 @@ done
 echo 'Shared.load(512)' >"$t/bounds.vir"
 build "$t/bounds.vir" "$d/a.vir" "$d/b.vir"
 run_image "$t/main" 'Virel trap: integer, division or stack safety violation'
+# Check forward progress, live nested references and flags across repeated IRQs.
+cat >"$t/work.vir" <<'VIR'
+class Counter { n=0 }
+class State { counter=new Counter() }
+s=new State()
+i=1
+while i<=100000 {
+    s.counter.n=s.counter.n+i
+    i++
+}
+Shared.store(1,s.counter.n)
+VIR
+cat >"$t/control.vir" <<'VIR'
+CPU.mapA()
+event=CPU.resumeA(6250)
+io.println(event)
+while event==1 {
+    event=CPU.resumeA(62500)
+}
+io.println(event)
+io.println(Shared.load(1))
+VIR
+build "$t/control.vir" "$t/work.vir" "$d/b.vir"
+run_image "$t/main" '1\n0\n5000050000'

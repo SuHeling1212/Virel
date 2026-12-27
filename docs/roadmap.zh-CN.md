@@ -69,3 +69,47 @@
 - P7j GICv3 设备中断等待。QEMU 验证 27 超时、33 串口接收和字节 X。设备白名单目前仅 PL011。
 - P7k EL0 栈下 1 MiB 不映射。新增未调用函数的硬件接口字面量类型检查及共享页越界、授权、错误类型验收。
 - P7l 表达式局部寄存器分配、循环整数比较快速路径，装箱数回退精确比较。loops 样例 O0/O3 为 41340/41264 字节。仍采用栈帧保存跨调用活跃值，未实现全局寄存器分配。
+
+## P7m 单核裸机编译器验收
+
+本节沿用近期编译器的 P7a–m 编号。早期总路线中的自举、系统和持久化仍暂缓。目标是开始开发单核实验内核。平台为 QEMU virt、Cortex-A57、128 MiB、GICv3，冷启动。编译器在宿主机上使用 Java 21，镜像无需 JVM。
+
+```sh
+./virelc --target arm64-virt-runtime examples/tasks/kernel.vir -o /tmp/tasks.elf \
+    --mmu on --allow-hardware timer --opt-level 3 \
+    --task-a examples/tasks/a.vir --task-b examples/tasks/b.vir
+qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a57 -smp 1 -m 128M \
+    -nodefaults -display none -serial stdio -monitor none -kernel /tmp/tasks.elf
+```
+
+两个槽先分别返回 2，再交替产生事件 4 和 ASCII 码 52、55、50、55（分别拼为 42 和 77）。最后返回 0。程序结束后 CPU 停机等待，可从宿主机终止模拟器。
+
+| 验收命令 | 检查内容 |
+|---|---|
+| ./tests/runtime.sh | 类型、语义、负例、指令追踪和优化 |
+| VIREL_QEMU_MMU=off ./tests/qemu.sh | 无地址转换的原有用例 |
+| VIREL_QEMU_MMU=on ./tests/qemu.sh | MMU、定时器、任务及外设 |
+| ./tests/tasks.sh | 双槽、故障、共享页、原子回绕、UART、抢占后累计 1..100000 得 5000050000 |
+| VIREL_CROSS_CC=aarch64-linux-gnu-gcc-14 ./tests/abi.sh | GCC 目标文件调用、链接与错误诊断 |
+| python3 tests/benchmark.py | 对比 O0 至 O3 的构建耗时、镜像大小和模拟计时 |
+
+### 计时记录
+
+QEMU 10.0.13 使用 icount shift=0，读取 CNTVCT_EL0 差值。每级预热一次再测三次。构建时间含 JVM 启动，取中位数。每轮检查求和 50005000，测量区间不含串口输出。
+
+| 等级 | ELF 字节 | 构建毫秒 | 虚拟计数器差值（三次一致） |
+|---|---:|---:|---:|
+| O0 | 46836 | 166.7 | 86258 |
+| O1 | 46836 | 165.7 | 86258 |
+| O2 | 46760 | 164.3 | 62506 |
+| O3 | 46760 | 164.7 | 62506 |
+
+本例模拟计数下降约 27.5%。不能据此推断真机速度或其他负载表现。未进行多核、实板或生产隔离安全认证。
+
+### 范围限制
+
+- 仅两个静态任务，不提供动态加载、调度器或进程管理。同步事件仅覆盖让出、输出、结束与异常。
+- 动态映射限一页预留共享内存。尚无通用物理页分配或任意地址空间编辑。
+- GIC 仅配置虚拟定时器与 PL011，尚无通用外设注册。可信外部代码可绕过语言限制。
+- ABI 限通用寄存器及栈上传递 u64。暂无浮点、结构体、数据段重定位或通用 ELF 链接器。
+- 寄存器优化限局部表达式，尚无跨基本块的全局分配器。
