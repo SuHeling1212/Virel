@@ -274,3 +274,14 @@ The native array library now supports append, insert (index 0..length), remove (
 Native string split/join/replace use literal scalar-sequence delimiters and retain empty pieces, including trailing ones; split and replace reject an empty delimiter. Replace processes non-overlapping matches. Trim removes Unicode White_Space at both ends. Upper/lower implement locale-independent **simple** Unicode one-code-point case mapping from the bootstrap Java Character tables, compiled into native decision trees only when case conversion is referenced. They do not perform expansions such as full uppercase sharp-s or contextual/locale-specific casing. This mapping uses the bootstrap JDK's Unicode database version.
 
 `string.encode(s)` produces an array of unsigned UTF-8 byte numbers; `string.decode(bytes)` validates exact 0..255 integer elements and strict UTF-8, rejecting overlong, truncated, surrogate, out-of-range and malformed sequences. Both preserve embedded NUL and supplementary scalars. No text library in the host OS or JVM is needed when the generated image executes.
+
+## P5a: hardware MMU-protected ARM64 boot address space
+
+```sh
+./virelc --target arm64-virt-runtime examples/mmu/kernel.vir -o build/mmu.elf --mmu on --heap-bytes 32768
+VIREL_QEMU_MMU=on ./tests/qemu.sh
+```
+
+The optional `--mmu on` target startup configures a real EL1 stage-1 4 KiB translation granule on QEMU virt, using identity mappings and an EL1 exception vector. Code-block mappings are read-only and privileged-executable, stack pages, arena, collector metadata and page-table storage are read/write and execute-never, and only the PL011 device page is mapped as device memory. The lower stack guard and the gaps between mapped regions are invalid. WXN prevents execution from writable mappings. All normal Virel bounds, type and lifecycle checks still operate. The native test suite runs with MMU on as well as off; it verifies an 80-frame recursive stack crossing many hardware pages and four fixed compiler-only fault probes (guard, code-write, unmapped, heap-execute). The exception vector reports ESR exception class and fault status, then halts without disclosing addresses.
+
+This is an optional board-specific privileged boot configuration, not a general VM manager. It expects EL1 with MMU initially disabled, a single CPU, the QEMU virt 128 MiB memory map and 4 KiB granule support. Some code/arena/metadata mappings intentionally use coarse 2 MiB blocks. There is no EL0 user mode, per-process TTBR, context switching, page allocator, interrupt dispatch or dynamic page mapping yet. Default remains `--mmu off` while hardware support matures; the source-level memory safety model remains active regardless.

@@ -34,3 +34,5 @@ jobs:
           qemu-system-aarch64 --version
       - name: Real ARM64 boot and UART validation
         run: ./tests/qemu.sh
+      - name: Real ARM64 hardware MMU permission and boot validation
+        run: VIREL_QEMU_MMU=on ./tests/qemu.sh

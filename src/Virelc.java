@@ -239,6 +239,9 @@ public final class Virelc {
         static final long BITMAP_START=0x43000000L, MARK_START=0x44000000L, MARK_END=0x44800000L;
         final long heapEnd,bitmapEnd;
         final Set<String> hardware;
+        boolean mmuEnabled=false;
+        String mmuProbe="";
+        static final long PT_ROOT=0x45000000L, PT_LOW=PT_ROOT+4096,PT_RAM=PT_ROOT+8192,PT_UART=PT_ROOT+12288,PT_STACK=PT_ROOT+16384;
         final int optLevel;
         long optBudget;
         int ruleHits,foldHits,dagHits;
@@ -360,7 +363,7 @@ public final class Virelc {
         void branch(String l){fix(l,26,0x14000000);} void call(String l){fix(l,26,0x94000000);} void bc(int c,String l){fix(l,19,0x54000000|c);}
         void fix(String l,int bits,int base){fixes.add(new Fix(a.code.size(),l,bits));emit(base);}
         void resolve(){for(Fix f:fixes){Integer dst=labels.get(f.label);if(dst==null)throw new IllegalStateException("unresolved label "+f.label);int delta=dst-f.index, limit=1<<(f.bits-1);if(delta < -limit||delta>=limit)throw new IllegalStateException("branch out of range");a.code.set(f.index,a.code.get(f.index)|((delta&((1<<f.bits)-1))<<(f.bits==19?5:0)));}}
-        void addi(int d,int n,int x){emit(0x91000000|(x<<10)|(n<<5)|d);} void subi(int d,int n,int x){emit(0xd1000000|(x<<10)|(n<<5)|d);}
+        void addi(int d,int n,int x){if(x<0||x>4095)throw new IllegalArgumentException("ADD immediate out of range");emit(0x91000000|(x<<10)|(n<<5)|d);} void subi(int d,int n,int x){if(x<0||x>4095)throw new IllegalArgumentException("SUB immediate out of range");emit(0xd1000000|(x<<10)|(n<<5)|d);}
         void mov(int d,int n){addi(d,n,0);} // ADD immediate aliases MOV; supports SP
         void st(int r,int base,int offset){emit(0xf9000000|((offset/8)<<10)|(base<<5)|r);}
         void ld(int r,int base,int offset){emit(0xf9400000|((offset/8)<<10)|(base<<5)|r);}
@@ -1784,15 +1787,68 @@ public final class Virelc {
             label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
             // Signed decimal formatting, unsigned absolute magnitude; handles Long.MIN_VALUE.
             label("printnum");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"print_big_num");emit(0x9341fc00);label("print_raw");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
-            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();hardwareRuntime();coreRuntime();arrayLibraryRuntime();textLibraryRuntime();
+            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();hardwareRuntime();coreRuntime();arrayLibraryRuntime();textLibraryRuntime();if(mmuEnabled)mmuRuntime();
             label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
+        }
+        void mmuVectors(){
+            branch("mmu_boot");
+            while((a.code.size()*4)%2048!=0)emit(0xd503201f);
+            label("mmu_vectors");for(int i=0;i<16;i++){branch("mmu_fault");for(int j=1;j<32;j++)emit(0xd503201f);}
+            label("mmu_boot");
+        }
+        void tableEntry(long table,int index,long descriptor){imm(9,table);imm(10,descriptor);st(10,9,index*8);}
+        void mmuRuntime(){
+            // AArch64 EL1, 4 KiB granule, 39-bit lower VA, identity-mapped boot kernel.
+            // Only selected RAM and the PL011 page receive valid descriptors.
+            label("mmu_enable");
+            emit(0xd5384240);imm(3,4);cmp(0,3);bc(NE,"mmu_boot_trap"); // CurrentEL
+            emit(0xd5381000);imm(3,1);andReg(4,0,3);zeroCmp(4);bc(NE,"mmu_boot_trap");
+            emit(0xd5034fdf); // mask DAIF during bootstrap
+            imm(0,Arm64.LOAD+labels.get("mmu_vectors")*4L);emit(0xd518c000); // VBAR_EL1
+            emit(0xd5033fdf);
+            imm(9,PT_ROOT);imm(10,PT_STACK+4096);
+            label("mmu_clear");cmp(9,10);bc(HS,"mmu_tables");st(31,9,0);addi(9,9,8);branch("mmu_clear");
+            label("mmu_tables");
+            tableEntry(PT_ROOT,0,PT_LOW|3);tableEntry(PT_ROOT,1,PT_RAM|3);
+            tableEntry(PT_LOW,(int)(Arm64.UART>>21),PT_UART|3);
+            long nx=(1L<<53)|(1L<<54),normal=0x704L,rx=normal|0x80L|(1L<<54)|1,rw=normal|nx|1;
+            tableEntry(PT_UART,(int)((Arm64.UART>>12)&511),Arm64.UART|nx|0x403);
+            for(int i=0;i<5;i++)tableEntry(PT_RAM,i,0x40000000L+0x200000L*i|rx);
+            tableEntry(PT_RAM,7,PT_STACK|3);
+            imm(9,PT_STACK+256*8);imm(10,STACK_BOTTOM|rw|2);imm(11,PT_STACK+4096);imm(12,4096);
+            label("mmu_stack_pages");cmp(9,11);bc(HS,"mmu_stack_done");st(10,9,0);addi(9,9,8);add(10,10,12);branch("mmu_stack_pages");label("mmu_stack_done");
+            for(int i=16;i<25;i++)tableEntry(PT_RAM,i,0x40000000L+0x200000L*i|rw);
+            for(int i=32;i<36;i++)tableEntry(PT_RAM,i,0x40000000L+0x200000L*i|rw);
+            tableEntry(PT_RAM,40,PT_ROOT|rw);
+            imm(0,0xff04);emit(0xd518a200); // MAIR_EL1
+            imm(0,(2L<<32)|(2L<<30)|(1L<<23)|(25L<<16)|(3L<<12)|(1L<<10)|(1L<<8)|25L);emit(0xd5182040); // TCR_EL1
+            imm(0,PT_ROOT);emit(0xd5182000);imm(0,0);emit(0xd5182020); // TTBR0/1_EL1
+            emit(0xd5033f9f);emit(0xd508871f);emit(0xd5033b9f);emit(0xd5033fdf); // DSB, TLBI VMALLE1, DSB, ISB
+            emit(0xd5381000);imm(3,(1L<<19)|1);orReg(0,0,3);emit(0xd5181000);emit(0xd5033fdf); // SCTLR_EL1.M + WXN
+            emit(0xd65f03c0);
+            label("mmu_boot_trap");text("Virel MMU boot trap: expected EL1 with MMU disabled\r\n");branch("halt");
+            // Vector entries share a non-returning, stack-independent UART diagnostic.
+            label("mmu_fault");emit(0xd5385213);text("Virel MMU fault: EC=");imm(3,1L<<26);udiv(0,19,3);imm(3,63);andReg(0,0,3);call("print_raw");text(" FSC=");imm(3,63);andReg(0,19,3);call("print_raw");text("\r\n");branch("halt");
+        }
+        void mmuProbe(){
+            switch(mmuProbe){
+                case ""->{}
+                case "guard"->{imm(0,STACK_BOTTOM-8);ld(0,0,0);}
+                case "code-write"->{imm(0,Arm64.LOAD);st(31,0,0);}
+                case "unmapped"->{imm(0,0x41000000L);ld(0,0,0);}
+                case "heap-execute"->{imm(0,HEAP_START);imm(1,0xd65f03c0L);st(1,0,0);emit(0xd63f0000);}
+                default->throw new IllegalStateException("unknown MMU probe");
+            }
+            if(!mmuProbe.isEmpty()){text("Virel MMU probe unexpectedly returned\r\n");branch("halt");}
         }
         byte[] image(Node program){
             for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(n.tag.equals("const")){if(consts.containsKey(n.value))throw error(n,"duplicate constant");consts.put(n.value,a.evaluate(n.children.get(0)));}else if(n.tag.equals("func")){List<Node> ps=n.children.subList(0,n.children.size()-1);if(ps.size()>8)throw error(n,"up to eight arguments supported");Set<String> names=new HashSet<>();for(Node p:ps)if(!names.add(p.value))throw error(p,"duplicate parameter");String key=n.value+"/"+ps.size();if(functions.putIfAbsent(key,new Function(n,List.copyOf(ps),null,false))!=null)throw error(n,"duplicate function "+key);}}
             registerClasses(program);
             for(Function f:functions.values())shapeCheck(f.node.children.get(f.node.children.size()-1));
             infer(program);
+            if(mmuEnabled)mmuVectors();
             imm(16,STACK_TOP-32);mov(31,16);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);
+            if(mmuEnabled){call("mmu_enable");mmuProbe();}
             reset(null);prologue();for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(!Set.of("func","const","class").contains(n.tag))statement(n);}branch("halt");for(Unit u:units.values())function(u);runtime();resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
         }
     }
@@ -2065,8 +2121,8 @@ public final class Virelc {
         System.out.println("P1: 15 parser/lexer cases passed");
         Arm64.tests();
     }
-    static void usage(){System.err.println("Usage: virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf> [--heap-bytes N] [--allow-hardware uart0,counter] [--opt-level 0..3] [--opt-budget N] [--impact-report path] [--impact-budget N]; virelc --self-test");}
+    static void usage(){System.err.println("Usage: virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf> [--heap-bytes N] [--allow-hardware uart0,counter] [--opt-level 0..3] [--opt-budget N] [--impact-report path] [--impact-budget N] [--mmu on|off] [--mmu-probe guard|code-write|unmapped|heap-execute]; virelc --self-test");}
     public static void main(String[] args)throws Exception{
-        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if((args.length>=5&&args.length%2==1)&&args[0].equals("--target")&&(args[1].equals("arm64-virt")||args[1].equals("arm64-virt-runtime"))&&args[3].equals("-o")){Path entry=Path.of(args[2]);long heap=RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START;Set<String> hardware=new HashSet<>(),seen=new HashSet<>();int optLevel=2;long optBudget=100000,impactBudget=100000;Path impactReport=null;for(int i=5;i<args.length;i+=2){if(!args[1].equals("arm64-virt-runtime")||!seen.add(args[i]))throw new Diagnostic(1,1,"invalid runtime option");switch(args[i]){case "--heap-bytes"->{try{heap=Long.parseLong(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid heap budget");}if(heap<1024||heap>RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START||heap%8!=0)throw new Diagnostic(1,1,"heap budget must be 1024..16777216 bytes, divisible by 8");}case "--opt-level"->{try{optLevel=Integer.parseInt(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid optimization level");}if(optLevel<0||optLevel>3)throw new Diagnostic(1,1,"optimization level must be 0..3");}case "--opt-budget"->{try{optBudget=Long.parseLong(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid optimization budget");}if(optBudget<0||optBudget>1000000)throw new Diagnostic(1,1,"optimization budget must be 0..1000000");}case "--impact-report"->impactReport=Path.of(args[i+1]);case "--impact-budget"->{try{impactBudget=Long.parseLong(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid impact budget");}if(impactBudget<0||impactBudget>1000000)throw new Diagnostic(1,1,"impact budget must be 0..1000000");}case "--allow-hardware"->{for(String cap:args[i+1].split(",",-1)){if(!Set.of("uart0","counter").contains(cap)||!hardware.add(cap))throw new Diagnostic(1,1,"unknown or duplicate hardware permission "+cap);}}default->throw new Diagnostic(1,1,"unknown runtime option "+args[i]);}}RuntimeArm64 compiler=args[1].equals("arm64-virt-runtime")?new RuntimeArm64(heap,hardware,optLevel,optBudget):null;Node linked=compiler!=null?new Modules(entry).link(entry):parse(Files.readString(entry,StandardCharsets.UTF_8));byte[] output=Arm64.elf(compiler!=null?compiler.image(linked):new Arm64().image(linked));if(impactReport!=null){if(impactReport.toAbsolutePath().normalize().equals(Path.of(args[4]).toAbsolutePath().normalize())||impactReport.toAbsolutePath().normalize().equals(entry.toAbsolutePath().normalize()))throw new Diagnostic(1,1,"impact report must have its own output path");Files.writeString(impactReport,new Impact(impactBudget).run(linked),StandardCharsets.UTF_8);}Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");if(compiler!=null)System.out.println("Optimization O"+optLevel+": rules="+compiler.ruleHits+", folds="+compiler.foldHits+", DAG reuse="+compiler.dagHits+", budget remaining="+compiler.optBudget);return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((e.located?"":args.length>2&&args[0].equals("--target")?args[2]+":":args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
+        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if((args.length>=5&&args.length%2==1)&&args[0].equals("--target")&&(args[1].equals("arm64-virt")||args[1].equals("arm64-virt-runtime"))&&args[3].equals("-o")){Path entry=Path.of(args[2]);long heap=RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START;Set<String> hardware=new HashSet<>(),seen=new HashSet<>();int optLevel=2;long optBudget=100000,impactBudget=100000;Path impactReport=null;boolean mmu=false;String mmuProbe="";for(int i=5;i<args.length;i+=2){if(!args[1].equals("arm64-virt-runtime")||!seen.add(args[i]))throw new Diagnostic(1,1,"invalid runtime option");switch(args[i]){case "--heap-bytes"->{try{heap=Long.parseLong(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid heap budget");}if(heap<1024||heap>RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START||heap%8!=0)throw new Diagnostic(1,1,"heap budget must be 1024..16777216 bytes, divisible by 8");}case "--opt-level"->{try{optLevel=Integer.parseInt(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid optimization level");}if(optLevel<0||optLevel>3)throw new Diagnostic(1,1,"optimization level must be 0..3");}case "--opt-budget"->{try{optBudget=Long.parseLong(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid optimization budget");}if(optBudget<0||optBudget>1000000)throw new Diagnostic(1,1,"optimization budget must be 0..1000000");}case "--impact-report"->impactReport=Path.of(args[i+1]);case "--impact-budget"->{try{impactBudget=Long.parseLong(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid impact budget");}if(impactBudget<0||impactBudget>1000000)throw new Diagnostic(1,1,"impact budget must be 0..1000000");}case "--mmu"->{if(!Set.of("on","off").contains(args[i+1]))throw new Diagnostic(1,1,"MMU option must be on or off");mmu=args[i+1].equals("on");}case "--mmu-probe"->{if(!Set.of("guard","code-write","unmapped","heap-execute").contains(args[i+1]))throw new Diagnostic(1,1,"unknown MMU probe");mmuProbe=args[i+1];}case "--allow-hardware"->{for(String cap:args[i+1].split(",",-1)){if(!Set.of("uart0","counter").contains(cap)||!hardware.add(cap))throw new Diagnostic(1,1,"unknown or duplicate hardware permission "+cap);}}default->throw new Diagnostic(1,1,"unknown runtime option "+args[i]);}}RuntimeArm64 compiler=args[1].equals("arm64-virt-runtime")?new RuntimeArm64(heap,hardware,optLevel,optBudget):null;if(!mmu&& !mmuProbe.isEmpty())throw new Diagnostic(1,1,"MMU probes require --mmu on");if(compiler!=null){compiler.mmuEnabled=mmu;compiler.mmuProbe=mmuProbe;}Node linked=compiler!=null?new Modules(entry).link(entry):parse(Files.readString(entry,StandardCharsets.UTF_8));byte[] output=Arm64.elf(compiler!=null?compiler.image(linked):new Arm64().image(linked));if(impactReport!=null){if(impactReport.toAbsolutePath().normalize().equals(Path.of(args[4]).toAbsolutePath().normalize())||impactReport.toAbsolutePath().normalize().equals(entry.toAbsolutePath().normalize()))throw new Diagnostic(1,1,"impact report must have its own output path");Files.writeString(impactReport,new Impact(impactBudget).run(linked),StandardCharsets.UTF_8);}Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");if(compiler!=null)System.out.println("Optimization O"+optLevel+": rules="+compiler.ruleHits+", folds="+compiler.foldHits+", DAG reuse="+compiler.dagHits+", budget remaining="+compiler.optBudget);return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((e.located?"":args.length>2&&args[0].equals("--target")?args[2]+":":args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
     }
 }

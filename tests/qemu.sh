@@ -7,18 +7,22 @@ command -v qemu-system-aarch64 >/dev/null || { echo 'qemu-system-aarch64 is requ
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 check() {
-    target=$1; source=$2; expected=$3
-    if [ "$#" -eq 5 ]; then
-        case "$5" in
-            [0-3]) ./virelc --target "$target" "$source" -o "$TMP/kernel.elf" --heap-bytes "$4" --opt-level "$5";;
-            *) ./virelc --target "$target" "$source" -o "$TMP/kernel.elf" --heap-bytes "$4" --allow-hardware "$5";;
-        esac
-    elif [ "$#" -eq 4 ]; then
-        ./virelc --target "$target" "$source" -o "$TMP/kernel.elf" --heap-bytes "$4"
-    else
-        ./virelc --target "$target" "$source" -o "$TMP/kernel.elf"
-    fi
-    python3 - "$TMP/kernel.elf" "$expected" <<'PY'
+    target=$1; source=$2; expected=$3; shift 3
+    case "$#" in
+        2) case "$2" in
+            [0-3]) set -- --heap-bytes "$1" --opt-level "$2";;
+            *) set -- --heap-bytes "$1" --allow-hardware "$2";;
+        esac;;
+        1) set -- --heap-bytes "$1";;
+        0) ;;
+        *) exit 1;;
+    esac
+    if [ "${VIREL_QEMU_MMU:-off}" = on ] && [ "$target" = arm64-virt-runtime ]; then set -- "$@" --mmu on; fi
+    ./virelc --target "$target" "$source" -o "$TMP/kernel.elf" "$@"
+    run_image "$TMP/kernel.elf" "$expected"
+}
+run_image() {
+    python3 - "$1" "$2" <<'PY'
 import subprocess,sys,time,selectors
 kernel,raw=sys.argv[1:]
 expected=(raw.replace('\\n','\r\n')+'\r\n').encode()
@@ -135,3 +139,18 @@ expected=$(python3 tests/text_library_cases.py "$TMP/text-library-random.vir")
 check arm64-virt-runtime "$TMP/text-library-random.vir" "$expected" 65536
 printf '%s\n' 'x=string.decode([237,160,128])' > "$TMP/text-library-trap.vir"
 check arm64-virt-runtime "$TMP/text-library-trap.vir" 'Virel trap: invalid UTF-8 byte sequence'
+
+if [ "${VIREL_QEMU_MMU:-off}" = on ]; then
+    check arm64-virt-runtime examples/mmu/kernel.vir '3240\n123\n456\n0' 32768
+    printf '%s\n' 'io.println("MMU probe unexpectedly returned")' > "$TMP/mmu-probe.vir"
+    for probe in guard code-write unmapped heap-execute; do
+        case "$probe" in
+            guard) expected='Virel MMU fault: EC=37 FSC=7';;
+            code-write) expected='Virel MMU fault: EC=37 FSC=14';;
+            unmapped) expected='Virel MMU fault: EC=37 FSC=6';;
+            heap-execute) expected='Virel MMU fault: EC=33 FSC=14';;
+        esac
+        ./virelc --target arm64-virt-runtime "$TMP/mmu-probe.vir" -o "$TMP/probe.elf" --mmu on --mmu-probe "$probe"
+        run_image "$TMP/probe.elf" "$expected"
+    done
+fi

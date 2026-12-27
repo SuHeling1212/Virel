@@ -191,3 +191,9 @@ MMIO 偏移和数据错误触发运行期 trap，系统寄存器写入被拒绝�
 `string.split(s,delimiter)`、`string.join(stringArray,separator)`、`string.replace(s,needle,replacement)` 按 Unicode 标量序列匹配字面量，保留空片段（含首尾），替换采用从左至右不重叠匹配。split/replace 的空分隔符明确 trap。trim 移除首尾 Unicode White_Space 字符。upper/lower 为无区域设置的 Unicode 简单单码点大小写映射，数据来自第一代编译器 JDK Character 表并编译为本地决策树；不实现多码点扩展或上下文区域相关转换，映射版本随 bootstrap JDK 的 Unicode 数据版本。
 
 `string.encode(s)` 返回 number 数组，每个元素为 0..255 的 UTF-8 字节；`string.decode(bytes)` 严格验证整数范围及 UTF-8 编码，拒绝过长编码、截断、代理码点、超界码点和无效前导/续字节。空串、NUL、多字节字符及辅助平面码点保持无损。当前唯一默认编码为 UTF-8。
+
+### P5a 当前 ARM64 硬件页表与异常向量
+
+`--mmu on` 为可选 QEMU virt EL1 裸机引导模式，配置真实 stage-1 页表、4 KiB translation granule、39 位低地址 VA、MAIR/TCR/TTBR0/SCTLR、TLBI 与同步屏障以及对齐的 VBAR_EL1 异常向量。使用恒等映射，代码区只读且仅特权可执行，栈页、堆、GC 元数据、页表存储区读写且不可执行，UART 单页为 device memory。栈下保护区、映射间隔和其他未映射区域禁止访问。部分代码与内部数据映射采用 2 MiB 块，并非对每个有效字节均建立单页。SCTLR.WXN 防止可写映射执行。异常向量输出 ESR.EC 与 FSC 后停止，不公开实际地址。固定 `--mmu-probe` 参数仅用于编译器硬件测试（guard/code-write/unmapped/heap-execute），不提供源语言任意地址能力。
+
+默认暂为 `--mmu off`，正常 Virel 的类型、内存区及生命周期检查在两个模式保持。当前仅有单核单内核地址空间，要求启动于 EL1 且 MMU 关闭；用户进程 EL0、每进程页表、页分配器、系统调用、动态映射、异常/中断恢复及调度均尚未完成，不能宣称实现了程序之间的硬件隔离。

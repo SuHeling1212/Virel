@@ -1,0 +1,11 @@
+func sum(n) {
+    if n==0 { return 0 }
+    return n+sum(n-1)
+}
+io.println(sum(80))
+mem=Memory.allocate(8192,4096)
+mem.write(0,8,123)
+mem.write(4096,8,456)
+io.println(mem.read(0,8))
+io.println(mem.read(4096,8))
+io.println(mem.read(8191))
