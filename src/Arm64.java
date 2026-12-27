@@ -8,8 +8,8 @@ import java.util.*;
 
 /** P2 bootstrap, restricted freestanding backend. All encodings are project-owned. */
 final class Arm64 {
-    static final long LOAD = 0x40080000L;
-    static final long UART = 0x09000000L;
+    static final long LOAD = VirtBoard.LOAD;
+    static final long UART = VirtBoard.UART;
     final ArrayList<Integer> code = new ArrayList<>();
     final Map<String,Object> constants = new LinkedHashMap<>();
     boolean halted;
@@ -105,7 +105,7 @@ final class Arm64 {
     }
     byte[] image(Node program){
         // Configure the QEMU virt PL011 at its known platform MMIO address.
-        imm(0,UART);writeReg(0x30,0);writeReg(0x44,0x7ff);writeReg(0x24,13);writeReg(0x28,1);writeReg(0x2c,0x70);writeReg(0x30,0x301);
+        VirtBoard.console(this);
         statement(program);if(!halted)halt();
         ByteBuffer b=ByteBuffer.allocate(code.size()*4).order(ByteOrder.LITTLE_ENDIAN);for(int x:code)b.putInt(x);return b.array();
     }

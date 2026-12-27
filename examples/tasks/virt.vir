@@ -1,0 +1,25 @@
+namespace virt {
+    class Context {
+        private id=0
+        init() { this.id=CPU.create() }
+        func valid() { return this.id!=0 }
+        func resume(ticks) { return CPU.resume(this.id,ticks) }
+        func grant(slot,frame) { return Pages.map(this.id,slot,frame) }
+        func revoke(slot) { return Pages.unmap(this.id,slot) }
+        func close() {
+            ok=CPU.release(this.id)
+            this.id=0
+            return ok
+        }
+    }
+    class Frame {
+        private id=0
+        init() { this.id=Pages.allocate() }
+        func share(task,slot) { return task.grant(slot,this.id) }
+        func close() {
+            ok=Pages.free(this.id)
+            this.id=0
+            return ok
+        }
+    }
+}

@@ -119,3 +119,4 @@ QEMU 10.0.13 使用 icount shift=0，读取 CNTVCT_EL0 差值。每级预热一�
 - P7q 新增 virel_i64_N_name 全有符号参数与返回值绑定，跨对象分支校验符号签名。QEMU 验证有符号极值和越界。仍限整数和单 RX 段。
 - P7r 在无外部调用的叶函数内按循环权重跨块缓存一个局部变量到 x18，栈保留 GC 根。循环 TST 快速路径。benchmark 的 O2/O3 从 62506 降至 60631 个模拟计时单位，尚非通用图着色分配。
 - P7s --worker worker.vir 配合 --task-a、timer 和 MMU，CPU.start() 通过 PSCI HVC 启动第二核心，工作程序独立栈和堆，可信 EL1，保留两份动态上下文。Shared 操作同步，完成后停驻。双核各执行一万次原子加，结果 20000。
+- P7t VirtBoard 集中定义板级地址、上下文物理布局和早期串口配置。examples/tasks/virt.vir 通过 Virel 对象管理任务和共享页，必须先 close() 再销毁包装对象。硬件后端仍专用于 QEMU virt。

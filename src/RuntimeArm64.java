@@ -20,7 +20,7 @@ final class RuntimeArm64 {
     }
     boolean mmuEnabled=false;
     String mmuProbe="";
-    static final long PT_ROOT=0x45000000L, PT_LOW=PT_ROOT+4096,PT_RAM=PT_ROOT+8192,PT_UART=PT_ROOT+12288,PT_STACK=PT_ROOT+16384;
+    static final long PT_ROOT=VirtBoard.TABLES, PT_LOW=PT_ROOT+4096,PT_RAM=PT_ROOT+8192,PT_UART=PT_ROOT+12288,PT_STACK=PT_ROOT+16384;
     final int optLevel;
     long optBudget;
     int ruleHits,foldHits,dagHits;
@@ -2115,7 +2115,7 @@ final class RuntimeArm64 {
         for(Function f:functions.values())shapeCheck(f.node.children().get(f.node.children().size()-1));
         infer(program);
         if(mmuEnabled)mmuVectors();
-        imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);if(!user&&!worker){imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);}
+        imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);if(!user&&!worker)VirtBoard.console(a);
         if(timer()&&!mmuEnabled)throw error(program,"timer requires --mmu on");
         if(mmuEnabled){call("mmu_enable");mmuProbe();if(timer())call("irq_init");}
         reset(null);prologue();for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(!Set.of("func","const","class").contains(n.tag()))statement(n);}branch("halt");for(Unit u:units.values())function(u);runtime();if(nativeObject!=null)nativeObject.emit(this);resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();

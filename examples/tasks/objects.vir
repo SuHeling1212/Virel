@@ -1,0 +1,10 @@
+import "virt.vir"
+task=new virt.Context()
+frame=new virt.Frame()
+io.println(task.valid())
+io.println(frame.share(task,1))
+io.println(task.resume(10000000))
+io.println(task.revoke(1))
+io.println(frame.close())
+io.println(task.close())
+io.println(task.valid())

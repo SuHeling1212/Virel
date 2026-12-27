@@ -21,14 +21,14 @@ final class UserContext {
         if(secondary.length>BLOCK)throw new Diagnostic(1,1,"worker exceeds 2 MiB");
     }
     byte[] pack(byte[] kernel){
-        int start=(int)(0x40200000L-Arm64.LOAD);
+        int start=(int)(VirtBoard.IMAGE_A-Arm64.LOAD);
         if(kernel.length>start)throw new Diagnostic(1,1,"kernel overlaps task code");
         byte[] out=Arrays.copyOf(kernel,start+BLOCK*(secondary!=null?3:code[1]==null?1:2));
         for(int i=0;i<2;i++)if(code[i]!=null)System.arraycopy(code[i],0,out,start+i*BLOCK,code[i].length);
         if(secondary!=null)System.arraycopy(secondary,0,out,start+2*BLOCK,secondary.length);
         return out;
     }
-    static final long[] RAM={0x46000000L,0x47000000L,0x41000000L,0x45200000L,0x43200000L};
+    static final long[] RAM=VirtBoard.PRIVATE_RAM;
     long table(int i){return ROOT+0x20000+i*16384;}
     long grant(int i){return table(i)+4096;}
     long context(int i){return table(i)+8192;}
@@ -37,7 +37,7 @@ final class UserContext {
             if(i>=2)for(int b=0;b<7;b++)
                 a.tableEntry(RuntimeArm64.PT_RAM,(int)((RAM[i]-0x40000000L)/BLOCK)+b,(RAM[i]+b*BLOCK)|nx|0x705);
             a.tableEntry(table(i),9,grant(i)|3);
-            a.tableEntry(table(i),0,(0x40200000L+(i>=2?0:i)*BLOCK)|0x7c5L|(1L<<53));
+            a.tableEntry(table(i),0,(VirtBoard.IMAGE_A+(i>=2?0:i)*BLOCK)|0x7c5L|(1L<<53));
             // Map only the upper MiB of the stack block. Leave a hardware guard below.
             long stack=table(i)+12288;
             a.tableEntry(table(i),2,stack|3);
@@ -126,7 +126,7 @@ final class UserContext {
             a.emit(0xd5034fdf); // secondary starts with interrupts masked
             a.imm(0,Arm64.LOAD+a.labels.get("mmu_vectors")*4L);a.emit(0xd518c000);
             a.call("install_tables");
-            a.imm(0,0x40600000L);a.emit(0xd61f0000);
+            a.imm(0,VirtBoard.WORKER);a.emit(0xd61f0000);
             a.label("cpu_start");a.emit(0xd5033f9f);
             a.imm(0,0xc4000003L);a.imm(1,1);a.imm(2,entry);a.imm(3,0);
             a.emit(0xd4000002); // PSCI CPU_ON, HVC #0

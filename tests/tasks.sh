@@ -116,3 +116,5 @@ if build "$t/spi.vir" "$d/a.vir" "$d/b.vir"; then exit 1; fi
 ./virelc --target arm64-virt-runtime examples/smp/kernel.vir -o "$t/smp" --mmu on --allow-hardware timer --task-a "$d/a.vir" --worker examples/smp/worker.vir --opt-level 3
 VIREL_CPUS=2 run_image "$t/smp" 'true\n20000'
 VIREL_CPUS=2 run_image "$t/smp" 'true\n20000'
+build "$d/objects.vir" "$d/a.vir" "$d/b.vir"
+run_image "$t/main" 'true\ntrue\n2\ntrue\ntrue\ntrue\nfalse'
