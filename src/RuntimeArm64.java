@@ -973,11 +973,12 @@ final class RuntimeArm64 {
         if(CORE_BUILTINS.containsKey(name))return coreCall(n,name);
         if(name.startsWith("native.")){
             nativeArity(name,count,n);
+            boolean signed=nativeObject.exports.get(name).signed();
             for(int i=1;i<=count;i++){
-                require(expr(n.children().get(i)),Ty.INT,n);call("cap_u64");push(0);
+                require(expr(n.children().get(i)),Ty.INT,n);call(signed?"cap_i64":"cap_u64");push(0);
             }
             int cleanup=prepareCall(count);call(name);finishCall(cleanup);
-            call("cap_uencode");return Ty.INT;
+            call(signed?"num_encode":"cap_uencode");return Ty.INT;
         }
         if(CAP_BUILTINS.contains(name))return capCall(n,name);
         if(STRING_BUILTINS.containsKey(name)){
@@ -1739,6 +1740,15 @@ final class RuntimeArm64 {
     void memoryRuntime(){
         // Capability operations accept numbers, never integer-to-pointer conversions.
         label("cap_index");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"region_trap");asr1(0,0);emit(0xd65f03c0);
+        if(nativeObject!=null){
+            label("cap_i64");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"signed_box");
+            asr1(0,0);emit(0xd65f03c0);
+            label("signed_box");ld(4,0,0);ld(1,0,8);imm(2,2);cmp(1,2);bc(NE,"region_trap");
+            ld(1,0,16);ld(2,0,24);imm(3,1L<<32);madd(0,2,3,1);
+            imm(1,1);cmp(4,1);bc(NE,"signed_minus");zeroCmp(0);bc(MI,"region_trap");emit(0xd65f03c0);
+            label("signed_minus");imm(1,-1);cmp(4,1);bc(NE,"region_trap");
+            imm(1,Long.MIN_VALUE);cmp(0,1);bc(HI,"region_trap");sub(0,31,0);emit(0xd65f03c0);
+        }
         label("cap_u64");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"cap_u64_box");asr1(0,0);zeroCmp(0);bc(MI,"region_trap");emit(0xd65f03c0);
         label("cap_u64_box");ld(1,0,0);imm(2,1);cmp(1,2);bc(NE,"region_trap");ld(1,0,8);imm(2,2);cmp(1,2);bc(NE,"region_trap");ld(1,0,16);ld(2,0,24);imm(3,1L<<32);madd(0,2,3,1);emit(0xd65f03c0);
         label("cap_uencode");zeroCmp(0);bc(GE,"num_encode");push(30);push(19);mov(19,0);imm(0,3);call("alloc_array");imm(1,1);st(1,0,0);imm(1,2);st(1,0,8);imm(1,0xffffffffL);andReg(2,19,1);st(2,0,16);imm(1,1L<<32);udiv(2,19,1);st(2,0,24);pop(19);pop(30);emit(0xd65f03c0);

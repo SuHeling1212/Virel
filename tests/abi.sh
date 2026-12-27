@@ -29,3 +29,6 @@ link(){
 if link || link --native-object "$tmp/bridge.o"; then exit 1; fi
 link --native-object "$tmp/words.o"
 run_image "$tmp/link.elf" '0\n0'
+echo 'io.println(native.signedWord(-9223372036854775808)); io.println(native.signedWord(9223372036854775807)); io.println(native.signedWord(-3)); native.signedWord(9223372036854775808)' >"$tmp/signed.vir"
+./virelc --target arm64-virt-runtime "$tmp/signed.vir" -o "$tmp/signed" --native-object "$tmp/words.o" --mmu on
+run_image "$tmp/signed" '-9223372036854775808\n9223372036854775807\n-3\nVirel trap: memory capability bounds, alignment or width violation'

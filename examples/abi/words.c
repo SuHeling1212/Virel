@@ -8,3 +8,4 @@ word virel_u64_10_weighted(word a, word b, word c, word d, word e,
 word virel_u64_1_invert(word x) {
     return ~x;
 }
+long long virel_i64_1_signedWord(long long x) { return x; }
