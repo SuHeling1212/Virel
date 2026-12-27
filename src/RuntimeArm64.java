@@ -138,7 +138,37 @@ final class RuntimeArm64 {
     String equalLabel(Ty t){if(t.mapValue!=null)return mapEqLabels.computeIfAbsent(t,k->fresh("map_eq"));return t.element==null||t.element==Ty.BOOL||t.element.functionKey!=null||capability(t.element)||t.element.klass!=null?"array_equal":arrayEqLabels.computeIfAbsent(t,k->fresh("typed_eq"));}
     String arrayPrintLabel(Ty t){if(t.mapValue!=null)return mapPrintLabels.computeIfAbsent(t,k->fresh("map_print"));return t==Ty.ARRAY?"print_object_array":arrayPrintLabels.computeIfAbsent(t,k->fresh("typed_print"));}
     record Field(String name,Node initial,Ty type,int offset,boolean exported,Klass owner){}
-    record Method(String name,String key,Function function,boolean exported){}
+    record Method(String name,String key,Function function,boolean exported,boolean explicitPublic){}
+    enum Access { READ, WRITE, OWNER }
+    final Map<Ty,Access> access=new IdentityHashMap<>();
+    final Map<Klass,Ty> reads=new IdentityHashMap<>(),writes=new IdentityHashMap<>();
+    Access accessOf(Ty t){return access.getOrDefault(t,Access.OWNER);}
+    Ty restrict(Ty t,Access limit,Node n){
+        if(limit==Access.OWNER)return t;
+        if(t.klass!=null){
+            if(accessOf(t).ordinal()<=limit.ordinal())return t;
+            return (limit==Access.READ?reads:writes).computeIfAbsent(t.klass,k->{
+                Ty view=new Ty(limit+"("+k.name+")",k);
+                access.put(view,limit);return view;
+            });
+        }
+        if(t.element!=null)return arrayOf(restrict(t.element,limit,n),n);
+        if(t.mapValue!=null)return mapOf(restrict(t.mapValue,limit,n),n);
+        if(capability(t)||t.functionKey!=null)throw error(n,"cannot expose unrestricted capability through object view");
+        return t;
+    }
+    Ty view(Ty t,Node n){
+        if(n.children().size()!=1)throw error(n,"object view takes no arguments");
+        if(n.value().equals("writable")&&accessOf(t)==Access.READ)throw error(n,"cannot upgrade read-only view");
+        return restrict(t,n.value().equals("readOnly")?Access.READ:Access.WRITE,n);
+    }
+    Klass mutable(Ty t,Node n){
+        if(accessOf(t)==Access.READ)throw error(n,"read-only field mutation");
+        return klass(t,n);
+    }
+    void checkAccess(Ty t,Method m,Node n){
+        if(accessOf(t)==Access.READ&&!m.explicitPublic)throw error(n,"write access required for "+n.value());
+    }
     static final class Klass {
         final String key,name,printLabel,printBody;final Ty type;final Node node;final int id;Klass base;
         final Map<String,Field> fields=new LinkedHashMap<>();
@@ -249,7 +279,7 @@ final class RuntimeArm64 {
     void epilogue(){mov(31,29);addi(31,31,finishFrame());ld(29,31,0);ld(30,31,8);addi(31,31,16);emit(0xd65f03c0);}
     Diagnostic error(Node n,String msg){return new Diagnostic(n.at(),msg);}
     boolean subtype(Klass child,Klass parent){for(Klass k=child;k!=null;k=k.base)if(k==parent)return true;return false;}
-    boolean assignable(Ty got,Ty expected){return got==expected||(got.functionKey!=null&&expected.functionKey!=null&&!captures.containsKey(got)&&!captures.containsKey(expected)&&targets(expected).containsAll(targets(got)))||(got==Ty.NULL&&expected.klass!=null)||(got.klass!=null&&expected.klass!=null&&subtype(got.klass,expected.klass));}
+    boolean assignable(Ty got,Ty expected){return got==expected||(got.functionKey!=null&&expected.functionKey!=null&&!captures.containsKey(got)&&!captures.containsKey(expected)&&targets(expected).containsAll(targets(got)))||(got==Ty.NULL&&expected.klass!=null)||(got.klass!=null&&expected.klass!=null&&accessOf(got)==accessOf(expected)&&subtype(got.klass,expected.klass));}
     void require(Ty got,Ty expected,Node n){if(!assignable(got,expected))throw error(n,"expected "+expected+", found "+got);}
     void requireValue(Ty t,Node n){if(t==Ty.VOID||t==Ty.UNKNOWN)throw error(n,"expression does not produce a resolved value");}
     int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=frameBytes;frameBytes+=8;slots.put(name,next);return next;}
@@ -314,20 +344,20 @@ final class RuntimeArm64 {
     Method method(Klass k,String name,int arity,Klass caller,Node n){
         Method m=k.methods.get(name+"/"+arity);
         if(m==null)throw error(n,"unknown method "+k.name+"."+name+"/"+arity);
-        if(!m.exported&&caller!=m.function.owner)throw error(n,"private method "+m.function.owner.name+"."+name);return m;
+        if(!m.exported&&(caller!=m.function.owner||!n.children().getFirst().tag().equals("name")||!n.children().getFirst().value().equals("this")))throw error(n,"private method "+m.function.owner.name+"."+name);return m;
     }
     void alive(int reg){zeroCmp(reg);bc(EQ,"null_trap");ld(17,reg,0);zeroCmp(17);bc(EQ,"object_trap");}
     Klass superBase(Klass caller,Node n){if(caller==null||caller.base==null)throw error(n,"super requires a derived class method");return caller.base;}
     Klass fieldClass(Node n,Klass receiver,Klass caller){return n.tag().equals("supermember")?superBase(caller,n):receiver;}
-    Ty member(Node n){Klass k=klass(expr(n.children().get(0)),n);Field f=field(fieldClass(n,k,currentClass),n.value(),currentClass,n);alive(0);ld(0,0,f.offset);return f.type;}
+    Ty member(Node n){Ty recv=expr(n.children().get(0));Klass k=klass(recv,n);Field f=field(fieldClass(n,k,currentClass),n.value(),currentClass,n);alive(0);ld(0,0,f.offset);return restrict(f.type,accessOf(recv),n);}
     void fieldAssign(Node n,Node l,Node r){
-        Klass k=klass(expr(l.children().get(0)),l);Field f=field(fieldClass(l,k,currentClass),l.value(),currentClass,l);alive(0);push(0);Ty t;
+        Klass k=mutable(expr(l.children().get(0)),l);Field f=field(fieldClass(l,k,currentClass),l.value(),currentClass,l);alive(0);push(0);Ty t;
         if(n.value().equals("="))t=expr(r);
         else{ld(0,0,f.offset);push(0);Ty rhs=expr(r);pop(1);t=bop(n.value().substring(0,1),f.type,rhs,n);}
         require(t,f.type,n);pop(1);alive(1);st(0,1,f.offset);
     }
     Ty fieldIncrement(Node n,Node l){
-        Klass k=klass(expr(l.children().get(0)),l);Field f=field(fieldClass(l,k,currentClass),l.value(),currentClass,l);require(f.type,Ty.INT,n);alive(0);push(0);ld(0,0,f.offset);
+        Klass k=mutable(expr(l.children().get(0)),l);Field f=field(fieldClass(l,k,currentClass),l.value(),currentClass,l);require(f.type,Ty.INT,n);alive(0);push(0);ld(0,0,f.offset);
         boolean post=n.tag().equals("postfix");if(post)push(0);
         mov(1,0);numberLiteral(1);bop(n.value().equals("++")?"+":"-",Ty.INT,Ty.INT,n);
         ld(1,31,post?16:0);alive(1);st(0,1,f.offset);if(post)pop(0);addi(31,31,16);return Ty.INT;
@@ -373,6 +403,8 @@ final class RuntimeArm64 {
     }
     Ty invokeMethod(Node n){
         int count=n.children().size()-1;Ty receiver=expr(n.children().get(0));if(capability(receiver))return capMethod(n,receiver);Klass k=klass(receiver,n);
+            if(Set.of("readOnly","writable").contains(n.value()))return view(receiver,n);
+            if(n.value().equals("destroy")&&accessOf(receiver)!=Access.OWNER)throw error(n,"owner required for destroy");
         if(Set.of("destroy","exists","type").contains(n.value())){
             if(count!=0)throw error(n,"object lifecycle method takes no arguments");
             switch(n.value()){
@@ -382,19 +414,19 @@ final class RuntimeArm64 {
             }
         }
         if(n.value().equals("init"))throw error(n,"constructor can only be invoked by new");
-        Method m=method(k,n.value(),count,currentClass,n);alive(0);push(0);
+        Method m=method(k,n.value(),count,currentClass,n);checkAccess(receiver,m,n);alive(0);push(0);
         List<Ty> args=new ArrayList<>();args.add(k.type);
         for(int i=1;i<n.children().size();i++){Ty t=expr(n.children().get(i));requireValue(t,n);args.add(t);push(0);}
         int cleanup=prepareCall(count+1);alive(0);
         Unit base=methodUnit(m,args,n);
-        if(!m.exported){call(base.label);finishCall(cleanup);return base.result;}
+        if(!m.exported){call(base.label);finishCall(cleanup);return restrict(base.result,accessOf(receiver),n);}
         // Closed-world dispatch uses the actual class tag.
         List<Klass> candidates=descendants(k);List<Unit> targets=new ArrayList<>();List<String> cases=new ArrayList<>();
         for(Klass c:candidates){Unit u=methodUnit(method(c,n.value(),count,currentClass,n),args,n);if(!assignable(u.result,base.result))throw error(n,"incompatible override return type");targets.add(u);cases.add(fresh("dispatch_case"));}
         String done=fresh("dispatch_end");ld(16,0,8);
         for(int i=0;i<cases.size();i++){imm(17,candidates.get(i).id);cmp(16,17);bc(EQ,cases.get(i));}
         branch("object_trap");
-        for(int i=0;i<cases.size();i++){label(cases.get(i));call(targets.get(i).label);branch(done);}label(done);finishCall(cleanup);return base.result;
+        for(int i=0;i<cases.size();i++){label(cases.get(i));call(targets.get(i).label);branch(done);}label(done);finishCall(cleanup);return restrict(base.result,accessOf(receiver),n);
     }
     Method superTarget(Klass caller,Node n,int count){
         Klass base=superBase(caller,n);
@@ -579,18 +611,18 @@ final class RuntimeArm64 {
         List<Node> contents=new ArrayList<>();contents.add(syntheticSuper(n));contents.addAll(body.children());
         List<Node> c=new ArrayList<>(n.children());c.set(c.size()-1,new Node("block","",body.at(),contents));return new Node("func",n.value(),n.at(),c);
     }
-    void registerMethod(Klass k,Node n,boolean pub,Set<String> own){
+    void registerMethod(Klass k,Node n,boolean pub,boolean explicit,Set<String> own){
         n=constructorBody(k,n);
         if(k.base==null&&(countTag(n,"supermethod")>0||countTag(n,"supermember")>0))throw error(n,"super requires a derived class");
-        if(Set.of("destroy","exists","type").contains(n.value()))throw error(n,"reserved lifecycle method "+n.value());
+        if(Set.of("destroy","exists","type","readOnly","writable").contains(n.value()))throw error(n,"reserved lifecycle method "+n.value());
         List<Node> ps=new ArrayList<>();ps.add(new Node("parameter","this",n.at(),List.of()));ps.addAll(n.children().subList(0,n.children().size()-1));
         if(ps.size()>64)throw error(n,"method supports at most 63 explicit arguments");
         Set<String> names=new HashSet<>();for(Node p:ps)if(!names.add(p.value()))throw error(p,"duplicate method parameter");
         String local=n.value()+"/"+(ps.size()-1),key=k.key+"#"+local;
         if(!own.add(local))throw error(n,"duplicate method "+local);
         Method inherited=k.methods.get(local);
-        if(inherited!=null&&(!inherited.exported||!pub))throw error(n,"cannot override private method or reduce visibility: "+local);
-        Function f=new Function(n,List.copyOf(ps),k,n.value().equals("init"));k.methods.put(local,new Method(n.value(),key,f,pub));functions.put(key,f);
+        if(inherited!=null&&(!inherited.exported||!pub||(inherited.explicitPublic&&!explicit)))throw error(n,"cannot override private method or reduce visibility: "+local);
+        Function f=new Function(n,List.copyOf(ps),k,n.value().equals("init"));k.methods.put(local,new Method(n.value(),key,f,pub,explicit));functions.put(key,f);
     }
     void layout(Klass k,Set<Klass> active,Set<Klass> done){
         if(done.contains(k))return;if(!active.add(k))throw error(k.node,"cyclic inheritance");
@@ -603,10 +635,10 @@ final class RuntimeArm64 {
                 if(k.fields.size()>=128)throw error(n,"class field budget exceeded");
                 Field f=new Field(name,foldField(initial),t,8*(k.fields.size()+2),pub,k);
                 if(k.fields.putIfAbsent(name,f)!=null)throw error(n,"duplicate field or inherited field shadowing "+name);
-            }else if(n.tag().equals("func"))registerMethod(k,n,pub,own);
+            }else if(n.tag().equals("func"))registerMethod(k,n,pub,raw.tag().equals("visibility")&&pub,own);
         }
         if(k.base!=null&&own.stream().noneMatch(x->x.startsWith("init/"))){
-            Node n=new Node("func","init",k.node.at(),List.of(new Node("block","",k.node.at(),List.of())));registerMethod(k,n,true,own);
+            Node n=new Node("func","init",k.node.at(),List.of(new Node("block","",k.node.at(),List.of())));registerMethod(k,n,true,false,own);
         }
         active.remove(k);done.add(k);
     }
@@ -693,7 +725,7 @@ final class RuntimeArm64 {
         Ty initial;Field f=null;
         if(root.tag().equals("name"))initial=borrow(root.value(),root);
         else if(root.tag().equals("member")||root.tag().equals("supermember")){
-            Klass k=klass(expr(root.children().get(0)),root);f=field(fieldClass(root,k,currentClass),root.value(),currentClass,root);alive(0);push(0);ld(0,0,f.offset);initial=f.type;
+            Klass k=mutable(expr(root.children().get(0)),root);f=field(fieldClass(root,k,currentClass),root.value(),currentClass,root);alive(0);push(0);ld(0,0,f.offset);initial=f.type;
         }else throw error(l,"collection mutation requires a variable or object field");
         Ty leaf=initial;
         for(int j=0;j<indices.size();j++){
@@ -796,7 +828,7 @@ final class RuntimeArm64 {
         push(0);Ty r=expr(rhs);pop(1);return bop(op,l,r,n);
     }
     Ty bop(String op,Ty l,Ty r,Node n){
-        if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);if(l==Ty.NULL&&r.klass!=null){cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}if((l.functionKey==null||r.functionKey==null)&&(l.klass==null||r.klass==null||!assignable(l,r)))require(r,l,n);if(l==Ty.INT){call("num_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}if(l.element!=null||l.mapValue!=null||l==Ty.STRING){call(equalLabel(l));if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
+        if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);if(l.klass!=null&&r.klass!=null&&subtype(r.klass,l.klass)){cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}if(l==Ty.NULL&&r.klass!=null){cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}if((l.functionKey==null||r.functionKey==null)&&(l.klass==null||r.klass==null||!assignable(l,r)))require(r,l,n);if(l==Ty.INT){call("num_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}if(l.element!=null||l.mapValue!=null||l==Ty.STRING){call(equalLabel(l));if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
         if(op.equals("+")&&(l==Ty.STRING||r==Ty.STRING)){
             if(r!=Ty.STRING){push(1);toStringValue(r,n);pop(1);}
             if(l!=Ty.STRING){push(0);mov(0,1);toStringValue(l,n);mov(1,0);pop(0);}
@@ -1140,7 +1172,7 @@ final class RuntimeArm64 {
                 case "methodcall"->methodType(n);
                 case "supercall","supermethod"->superType(n);
                 case "new"->newType(n);
-                case "member","supermember"->{Ty t=expression(n.children().get(0));yield t==Ty.UNKNOWN?Ty.UNKNOWN:field(fieldClass(n,klass(t,n),caller()),n.value(),caller(),n).type;}
+                case "member","supermember"->{Ty t=expression(n.children().get(0));yield t==Ty.UNKNOWN?Ty.UNKNOWN:restrict(field(fieldClass(n,klass(t,n),caller()),n.value(),caller(),n).type,accessOf(t),n);}
                 default->throw error(n,"runtime expression not implemented: "+n.tag());
             };
         }
@@ -1162,17 +1194,19 @@ final class RuntimeArm64 {
             Ty recv=expression(n.children().get(0));List<Ty> args=new ArrayList<>();args.add(recv);
             for(int i=1;i<n.children().size();i++)args.add(expression(n.children().get(i)));
             if(recv==Ty.UNKNOWN)return Ty.UNKNOWN;if(capability(recv))return capMethodType(n,recv,args.subList(1,args.size()));Klass k=klass(recv,n);int count=args.size()-1;
+            if(Set.of("readOnly","writable").contains(n.value()))return view(recv,n);
+            if(n.value().equals("destroy")&&accessOf(recv)!=Access.OWNER)throw error(n,"owner required for destroy");
             if(Set.of("destroy","exists","type").contains(n.value())){
                 if(count!=0)throw error(n,"object lifecycle method takes no arguments");
                 return switch(n.value()){case "destroy"->Ty.VOID;case "exists"->Ty.BOOL;default->Ty.STRING;};
             }
             if(n.value().equals("init"))throw error(n,"constructor can only be invoked by new");
-            Method m=method(k,n.value(),count,caller(),n);Ty result=useMethod(m,args,n);
+            Method m=method(k,n.value(),count,caller(),n);checkAccess(recv,m,n);Ty result=useMethod(m,args,n);
             if(m.exported)for(Klass c:descendants(k)){
                 Ty r=useMethod(method(c,n.value(),count,caller(),n),args,n);
                 if(r!=Ty.UNKNOWN&&result!=Ty.UNKNOWN&&!assignable(r,result))throw error(n,"incompatible override return type");
             }
-            return result;
+            return restrict(result,accessOf(recv),n);
         }
         Ty superType(Node n){
             List<Ty> args=new ArrayList<>();for(Node c:n.children())args.add(expression(c));

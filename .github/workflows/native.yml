@@ -48,6 +48,7 @@ jobs:
         run: |
           python3 tests/digits.py
           python3 tests/aliases.py
+          python3 tests/access.py
           python3 tests/pressure.py
       - name: Verify LLVM candidates and exact fallback
         run: python3 tests/optimizer.py
