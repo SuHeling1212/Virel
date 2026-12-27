@@ -661,6 +661,25 @@ final class RuntimeArm64 {
         if(op.equals("-")&&x.tag().equals("number"))return value(a.negate(a.evaluate(x),n),n);
         Ty t=expr(x);if(op.equals("#")){if(t.element==null&&t.mapValue==null&&t!=Ty.STRING)throw error(n,"length requires collection or string");ld(0,0,0);if(t.mapValue!=null){imm(1,2);udiv(0,0,1);}call("num_encode");return Ty.INT;}switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);imm(1,1);imm(2,1);call("num_addsub");}case "~"->{require(t,Ty.INT,n);call("num_bit_not");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
     }
+    // Tagged small integers preserve signed order. Branch directly on the
+    // flags for the hot loop edge, keeping exact comparison for boxed values.
+    void loopTest(Node n,String exit){
+        if(optLevel>=2&&n.tag().equals("binary")&&Set.of("<",">","<=",">=").contains(n.value())&&optStep()){
+            Node left=n.children().get(0),right=n.children().get(1);
+            Long bound=compactLiteral(right);
+            if(left.tag().equals("name")&&!consts.containsKey(left.value())&&types.get(left.value())==Ty.INT&&bound!=null){
+                load(left.value(),left);mov(1,0);numberLiteral(bound);
+                String slow=fresh("boxed"),body=fresh("body");
+                imm(2,1);andReg(2,1,2);zeroCmp(2);bc(EQ,slow);
+                cmp(1,0);
+                int fail=switch(n.value()){case "<"->GE;case ">"->LE;case "<="->GT;default->LT;};
+                bc(fail,exit);branch(body);
+                label(slow);call("num_compare");zeroCmp(0);bc(fail,exit);
+                label(body);return;
+            }
+        }
+        require(expr(n),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);
+    }
     Ty binary(Node n){String op=n.value();
         if(optLevel>=2){Fold f=fold(n,0);if(f!=null){foldHits++;numberLiteral(f.value);return Ty.INT;}}
         Ty l=expr(n.children().get(0));
@@ -669,7 +688,18 @@ final class RuntimeArm64 {
             Long v=compactLiteral(n.children().get(1));Rewrite rewrite=v==null?null:RULES.get(new RuleKey(op,v));
             if(rewrite!=null){ruleHits++;if(rewrite==Rewrite.SQUARE){mov(1,0);call("num_mul");}return Ty.INT;}
         }
-        push(0);Ty r=expr(n.children().get(1));pop(1);return bop(op,l,r,n);
+        // A frame load or tagged immediate cannot call or allocate. Keep the
+        // already evaluated operand live in x1, including across timer IRQs.
+        Node rhs=n.children().get(1);
+        if(optLevel>=2&&l==Ty.INT&&optStep()){
+            Long literal=compactLiteral(rhs);
+            if(literal!=null||(rhs.tag().equals("name")&&!consts.containsKey(rhs.value())&&types.get(rhs.value())==Ty.INT)){
+                mov(1,0);
+                if(literal!=null)numberLiteral(literal);else load(rhs.value(),rhs);
+                return bop(op,l,Ty.INT,n);
+            }
+        }
+        push(0);Ty r=expr(rhs);pop(1);return bop(op,l,r,n);
     }
     Ty bop(String op,Ty l,Ty r,Node n){
         if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);if(l==Ty.NULL&&r.klass!=null){cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}if((l.functionKey==null||r.functionKey==null)&&(l.klass==null||r.klass==null||!assignable(l,r)))require(r,l,n);if(l==Ty.INT){call("num_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}if(l.element!=null||l.mapValue!=null||l==Ty.STRING){call(equalLabel(l));if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
@@ -1197,8 +1227,8 @@ final class RuntimeArm64 {
         case "assign"->{Node l=n.children().get(0),r=n.children().get(1);if(l.tag().equals("index")){indexAssign(n,l,r);break;}if(l.tag().equals("member")||l.tag().equals("supermember")){fieldAssign(n,l,r);break;}if(!l.tag().equals("name"))throw error(l,"assignment requires a local variable or array element");Ty t;if(n.value().equals("="))t=expr(r);else{Ty old=load(l.value(),l);push(0);Ty next=expr(r);pop(1);t=bop(n.value().substring(0,1),old,next,n);}bind(l.value(),t,l);}
         case "expression"->{Node x=n.children().get(0);if(x.tag().equals("call"))callStatement(x);else expr(x);}
         case "if"->{require(expr(n.children().get(0)),Ty.BOOL,n);String no=fresh("else"),end=fresh("ifend");zeroCmp(0);bc(EQ,no);Set<String> before=new LinkedHashSet<>(assigned);statement(n.children().get(1));Set<String> yes=new LinkedHashSet<>(assigned);branch(end);label(no);assigned=new LinkedHashSet<>(before);if(n.children().size()>2)statement(n.children().get(2));assigned.retainAll(yes);label(end);}
-        case "while"->{String start=fresh("while"),exit=fresh("exit");Set<String> before=new LinkedHashSet<>(assigned);label(start);require(expr(n.children().get(0)),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);loops.push(new Loop(exit,start,handlerDepth));statement(n.children().get(1));loops.pop();branch(start);label(exit);assigned=before;}
-        case "for"->{statement(n.children().get(0));Set<String> before=new LinkedHashSet<>(assigned);String start=fresh("for"),step=fresh("step"),exit=fresh("exit");label(start);require(expr(n.children().get(1)),Ty.BOOL,n);zeroCmp(0);bc(EQ,exit);loops.push(new Loop(exit,step,handlerDepth));statement(n.children().get(3));loops.pop();label(step);assigned=new LinkedHashSet<>(before);statement(n.children().get(2));branch(start);label(exit);assigned=before;}
+        case "while"->{String start=fresh("while"),exit=fresh("exit");Set<String> before=new LinkedHashSet<>(assigned);label(start);loopTest(n.children().get(0),exit);loops.push(new Loop(exit,start,handlerDepth));statement(n.children().get(1));loops.pop();branch(start);label(exit);assigned=before;}
+        case "for"->{statement(n.children().get(0));Set<String> before=new LinkedHashSet<>(assigned);String start=fresh("for"),step=fresh("step"),exit=fresh("exit");label(start);loopTest(n.children().get(1),exit);loops.push(new Loop(exit,step,handlerDepth));statement(n.children().get(3));loops.pop();label(step);assigned=new LinkedHashSet<>(before);statement(n.children().get(2));branch(start);label(exit);assigned=before;}
         case "foreach"->foreach(n);
         case "try"->emitTry(n);
         case "throw"->{require(expr(n.children().get(0)),Ty.STRING,n);branch("raise_string");}

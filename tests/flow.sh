@@ -35,3 +35,5 @@ for budget in 0 1 12 60; do
     ./virelc --target arm64-virt-runtime examples/flow/kernel.vir -o "$tmp/b" --opt-level 3 --opt-budget "$budget"
     python3 tests/check_elf.py "$tmp/b" '[42, 6]\n[42, 2]'
 done
+check examples/loops/kernel.vir '5050\n0\n10201/2\n0'
+test "$(wc -c < "$tmp/3")" -lt "$(wc -c < "$tmp/0")"

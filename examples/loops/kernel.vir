@@ -1,0 +1,13 @@
+func sum(n) {
+    total=0
+    i=n
+    while i<101 {
+        total=total+i
+        i++
+    }
+    return total
+}
+io.println(sum(1))
+io.println(sum(201))
+io.println(sum(1/2))
+io.println(sum(18446744073709551616))

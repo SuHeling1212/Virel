@@ -166,3 +166,4 @@ if [ "${VIREL_QEMU_MMU:-off}" = on ]; then
     VIREL_QEMU_MACHINE=virt,gic-version=3 run_image "$TMP/irq.elf" 'Virel trap: timer interval out of range'
 fi
 if [ "${VIREL_QEMU_MMU:-off}" = on ]; then ./tests/tasks.sh; fi
+check arm64-virt-runtime examples/loops/kernel.vir '5050\n0\n10201/2\n0' 1048576 3
