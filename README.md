@@ -168,3 +168,12 @@ The runtime's source-level integer type now uses a tagged signed 63-bit immediat
 Integer literals, addition, subtraction, multiplication, negation, ordering, equality and decimal string conversion now work across an arbitrary number of base-2^32 limbs, within configured heap and executable-size limits. Compact numbers keep a native fast path; results normalize back into a compact immediate when representable. Multiplication uses schoolbook limb products and carry; decimal conversion divides a temporary magnitude by ten, preserving source values. Arrays, maps and objects compare numeric values and retain big-number references through automatic reclamation. Bounds and Unicode conversions reject large values before addressing memory.
 
 The independent Python integer oracle checks 23 seeded boundary and random operand pairs; QEMU additionally executes the generated native arithmetic test image. This milestone still limits division and remainder to signed i64 inputs and integer-exact division; rational and fractional values, arbitrary-precision division/remainder, powers and runtime bitwise operators are not yet implemented.
+
+## P3i3: native arbitrary integer division and power
+
+```sh
+./virelc --target arm64-virt-runtime examples/numbers/division.vir -o build/division.elf
+./tests/division.sh
+```
+
+Division and remainder now use compact integer fast paths or private multi-limb binary long division. Exact division of arbitrary signed integers returns a normalized integer, including the former i64 overflow case `-9223372036854775808 / -1`. Remainder accepts nonnegative operands; zero divisors and non-integral quotient requests still trap at this milestone. Integer `**` uses exponentiation by squaring for nonnegative exponents, with resource checks and exact handling of the trivial bases 0, 1, and -1. Negative exponents are deferred until rationals. The runtime's initial long-division implementation is correct for the tested cases but does not yet use asymptotically faster algorithms. Tests compare against independent Python integer results and include a 4 KiB heap GC workload. Fractional literals and rational division are still pending.

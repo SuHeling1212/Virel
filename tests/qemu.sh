@@ -74,3 +74,9 @@ check arm64-virt-runtime examples/numbers/representation.vir "$(python3 tests/nu
 check arm64-virt-runtime examples/numbers/wide.vir "$(python3 tests/wide_expected.py)" 16384
 expected=$(python3 tests/wide_cases.py "$TMP/wide-random.vir")
 check arm64-virt-runtime "$TMP/wide-random.vir" "$expected" 16384
+check arm64-virt-runtime examples/numbers/division.vir "$(python3 tests/division_expected.py)" 16384
+expected=$(python3 tests/division_cases.py "$TMP/div-random.vir")
+check arm64-virt-runtime "$TMP/div-random.vir" "$expected" 16384
+check arm64-virt-runtime examples/numbers/division-pressure.vir '25\n24\n340282366920938463463374607431768211456' 4096
+printf '%s\n' 'a=340282366920938463463374607431768211457; io.println(a/2)' > "$TMP/div-inexact.vir"
+check arm64-virt-runtime "$TMP/div-inexact.vir" 'Virel trap: integer, division or stack safety violation'

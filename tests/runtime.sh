@@ -35,7 +35,6 @@ checktrap() {
   ./virelc --target arm64-virt-runtime "$TMP/trap.vir" -o "$TMP/trap.elf"
   python3 tests/check_elf.py "$TMP/trap.elf" 'Virel trap: integer, division or stack safety violation'
 }
-checktrap 'x=-9223372036854775808; io.println(x/-1)'
 checktrap 'x=1; io.println(x/0)'
 checktrap 'x=5; io.println(x/2)'
 checktrap 'func recurse(n) { if n<0 { return 0 }; return recurse(n+1) }; io.println(recurse(0))'
@@ -77,3 +76,5 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/number_rep.sh
 
 ./tests/wide.sh
+
+./tests/division.sh

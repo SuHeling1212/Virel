@@ -1,5 +1,5 @@
 """Small independent instruction-subset tracer, not QEMU or real hardware."""
-import struct, sys
+import os, struct, sys
 from pathlib import Path
 
 def signed(x,bits=64):
@@ -34,7 +34,7 @@ def trace(path):
     def cond(c):
         n,z,carry,v=nzcv
         return (z,not z,carry,not carry,n,not n,v,not v,carry and not z,not carry or z,n==v,n!=v,not z and n==v,z or n!=v,True,True)[c]
-    for _ in range(1_000_000):
+    for _ in range(int(os.environ.get("VIREL_TRACE_STEPS","1000000"))):
         assert va<=pc<=va+filesz-4 and pc%4==0,hex(pc)
         w,=struct.unpack_from('<I',b,off+pc-va);rd=w&31;rn=(w>>5)&31;rm=(w>>16)&31;ra=(w>>10)&31;oldpc=pc;pc+=4
         if w&0xff800000==0xd2800000: write(rd,((w>>5)&0xffff)<<(16*((w>>21)&3))) # MOVZ

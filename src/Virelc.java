@@ -303,7 +303,8 @@ public final class Virelc {
             BigInteger mag=x.abs();int limbs=(mag.bitLength()+31)/32;
             if(limbs>(heapEnd-HEAP_START)/8-4)throw error(n,"integer literal exceeds configured heap capacity");
             imm(0,limbs+1L);call("alloc_array");imm(1,x.signum());st(1,0,0);imm(1,limbs);st(1,0,8);
-            for(int i=0;i<limbs;i++){imm(1,mag.intValue()&0xffffffffL);imm(2,16+8L*i);add(2,0,2);st(1,2,0);mag=mag.shiftRight(32);}
+            byte[] bytes=mag.toByteArray();
+            for(int i=0;i<limbs;i++){long word=0;for(int j=0;j<4;j++){int at=bytes.length-1-4*i-j;if(at>=0)word|=(bytes[at]&255L)<<(8*j);}imm(1,word);imm(2,16+8L*i);add(2,0,2);st(1,2,0);}
         }
         Ty value(Object v,Node n){if(v instanceof BigInteger x){numberLiteral(x,n);return Ty.INT;}if(v instanceof Boolean q){imm(0,q?1:0);return Ty.BOOL;}if(v instanceof String str){stringLiteral(str,n);return Ty.STRING;}throw error(n,"runtime object not implemented");}
         Ty expr(Node n){return switch(n.tag){
@@ -583,12 +584,12 @@ public final class Virelc {
             switch(op){
                 case "+","-"->{imm(2,op.equals("+")?0:1);call("num_addsub");return Ty.INT;}
                 case "*"->{call("num_mul");return Ty.INT;}
-                case "/","%"->{unpackPair();zeroCmp(0);bc(EQ,"trap");if(op.equals("%")){zeroCmp(0);bc(MI,"trap");zeroCmp(1);bc(MI,"trap");}else{String safe=fresh("div");imm(2,Long.MIN_VALUE);cmp(1,2);bc(NE,safe);imm(2,-1);cmp(0,2);bc(EQ,"trap");label(safe);}emit(0x9ac00c22);emit(0x9b008443);if(op.equals("/")){zeroCmp(3);bc(NE,"trap");mov(0,2);}else mov(0,3);call("num_encode");return Ty.INT;}
+                case "/","%"->{imm(2,op.equals("/")?0:1);call("num_divrem");return Ty.INT;}
+                case "**"->{call("num_pow");return Ty.INT;}
                 case "<",">","<=",">="->{call("num_compare");zeroCmp(0);cset(0,switch(op){case "<"->LT;case ">"->GT;case "<="->LE;default->GE;});return Ty.BOOL;}
                 default->throw error(n,"unsupported runtime operator: "+op);
             }
         }
-        void unpackPair(){push(1);call("num_decode");push(0);ld(0,31,16);call("num_decode");mov(1,0);pop(0);addi(31,31,16);}
         Ty invoke(Node n){
             String name=a.path(n.children.get(0));int count=n.children.size()-1;
             if(STRING_BUILTINS.containsKey(name)){
@@ -1065,11 +1066,6 @@ public final class Virelc {
             pop(20);pop(19);pop(30);label("num_box_done");emit(0xd65f03c0);
             label("num_index");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"memory_trap");asr1(0,0);emit(0xd65f03c0);
             label("num_cp");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"unicode_trap");asr1(0,0);emit(0xd65f03c0);
-            label("num_decode");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"num_decode_box");asr1(0,0);emit(0xd65f03c0);
-            label("num_decode_box");ld(1,0,8);imm(2,2);cmp(1,2);bc(NE,"trap");ld(1,0,0);ld(2,0,16);ld(3,0,24);imm(4,1L<<32);madd(0,3,4,2);
-            zeroCmp(1);bc(MI,"num_dec_negative");zeroCmp(0);bc(MI,"trap");emit(0xd65f03c0);
-            label("num_dec_negative");imm(2,Long.MIN_VALUE);cmp(0,2);bc(HI,"trap");sub(0,31,0);emit(0xd65f03c0);
-
             // Trim a fresh magnitude, then compact when it fits the tagged range.
             label("num_normalize");ld(2,0,8);
             label("num_trim");zeroCmp(2);bc(EQ,"num_norm_zero");subi(3,2,1);imm(4,8);madd(3,3,4,0);ld(4,3,16);zeroCmp(4);bc(NE,"num_trim_done");subi(2,2,1);branch("num_trim");
@@ -1092,7 +1088,7 @@ public final class Virelc {
             label("num_compare_same_sign");push(30);push(2);call("num_cmp_mag");pop(2);zeroCmp(2);bc(GE,"num_compare_result");sub(0,31,0);
             label("num_compare_result");pop(30);emit(0xd65f03c0);
             label("num_equal");push(30);call("num_compare");zeroCmp(0);cset(0,EQ);pop(30);emit(0xd65f03c0);
-            bigAddRuntime();bigMultiplyRuntime();bigStringRuntime();
+            bigAddRuntime();bigMultiplyRuntime();bigStringRuntime();bigDivisionRuntime();bigPowerRuntime();
         }
         void saveBig(){push(30);for(int r=19;r<=27;r++)push(r);}
         void restoreBig(){for(int r=27;r>=19;r--)pop(r);pop(30);emit(0xd65f03c0);}
@@ -1144,6 +1140,47 @@ public final class Virelc {
             label("big_str_reverse");st(24,23,0);imm(25,0);subi(26,24,1);
             label("big_str_reverse_loop");cmp(25,26);bc(HS,"big_str_done");imm(3,8);madd(4,25,3,23);madd(5,26,3,23);ld(6,4,8);ld(7,5,8);st(7,4,8);st(6,5,8);addi(25,25,1);subi(26,26,1);branch("big_str_reverse_loop");
             label("big_str_done");mov(0,23);restoreBig();
+        }
+        // Binary long division using private mutable quotient/remainder magnitudes.
+        // Source remainder retains the bootstrap's nonnegative-operand restriction.
+        void bigDivisionRuntime(){
+            label("num_divrem");imm(3,1);cmp(0,3);bc(EQ,"trap");andReg(4,0,3);andReg(5,1,3);andReg(4,4,5);zeroCmp(4);bc(EQ,"num_div_big");
+            asr1(3,1);asr1(4,0);zeroCmp(2);bc(EQ,"num_div_small_calc");zeroCmp(3);bc(MI,"trap");zeroCmp(4);bc(MI,"trap");
+            label("num_div_small_calc");emit(0x9ac00c00|(4<<16)|(3<<5)|5);msub(6,5,4,3);zeroCmp(2);bc(NE,"num_rem_small");zeroCmp(6);bc(NE,"trap");mov(0,5);branch("num_encode");
+            label("num_rem_small");mov(0,6);branch("num_encode");
+            label("num_div_big");saveBig();mov(19,1);mov(20,0);mov(26,2);mov(0,19);call("num_box");mov(19,0);mov(0,20);call("num_box");mov(20,0);
+            ld(21,19,8);ld(22,20,8);ld(3,19,0);ld(4,20,0);zeroCmp(26);bc(EQ,"num_div_alloc");zeroCmp(3);bc(MI,"trap");zeroCmp(4);bc(MI,"trap");
+            label("num_div_alloc");addi(0,21,1);call("alloc_array");mov(23,0);ld(3,19,0);ld(4,20,0);madd(3,3,4,31);st(3,23,0);st(21,23,8);
+            addi(27,22,1);addi(0,27,1);call("alloc_array");mov(24,0);imm(3,1);st(3,24,0);st(27,24,8);imm(3,32);madd(25,21,3,31);
+            label("num_div_bit");zeroCmp(25);bc(EQ,"num_div_finish");subi(25,25,1);
+            imm(3,32);udiv(4,25,3);msub(5,4,3,25);imm(6,8);madd(4,4,6,19);ld(4,4,16);imm(6,1);lslv(5,6,5);andReg(4,4,5);zeroCmp(4);cset(7,NE);imm(8,0);
+            label("num_div_shift");cmp(8,27);bc(HS,"num_div_compare_start");imm(3,8);madd(9,8,3,24);ld(10,9,16);add(10,10,10);add(10,10,7);imm(11,1L<<32);udiv(7,10,11);imm(12,0xffffffffL);andReg(10,10,12);st(10,9,16);addi(8,8,1);branch("num_div_shift");
+            label("num_div_compare_start");mov(8,27);
+            label("num_div_compare");zeroCmp(8);bc(EQ,"num_div_sub_start");subi(8,8,1);imm(3,8);madd(9,8,3,24);ld(10,9,16);imm(11,0);cmp(8,22);bc(HS,"num_div_cmp_digit");madd(9,8,3,20);ld(11,9,16);
+            label("num_div_cmp_digit");cmp(10,11);bc(HI,"num_div_sub_start");bc(LO,"num_div_bit");branch("num_div_compare");
+            label("num_div_sub_start");imm(8,0);imm(7,0);
+            label("num_div_sub");cmp(8,27);bc(HS,"num_div_set_bit");imm(3,8);madd(9,8,3,24);ld(10,9,16);imm(11,0);cmp(8,22);bc(HS,"num_div_sub_digit");madd(12,8,3,20);ld(11,12,16);
+            label("num_div_sub_digit");sub(10,10,11);sub(10,10,7);zeroCmp(10);cset(7,MI);bc(GE,"num_div_sub_store");imm(11,1L<<32);add(10,10,11);label("num_div_sub_store");st(10,9,16);addi(8,8,1);branch("num_div_sub");
+            label("num_div_set_bit");imm(3,32);udiv(4,25,3);msub(5,4,3,25);imm(6,1);lslv(5,6,5);imm(6,8);madd(4,4,6,23);ld(7,4,16);orReg(7,7,5);st(7,4,16);branch("num_div_bit");
+            label("num_div_finish");zeroCmp(26);bc(NE,"num_div_remainder");imm(8,0);
+            label("num_div_exact");cmp(8,27);bc(HS,"num_div_quotient");imm(3,8);madd(4,8,3,24);ld(5,4,16);zeroCmp(5);bc(NE,"trap");addi(8,8,1);branch("num_div_exact");
+            label("num_div_quotient");mov(0,23);branch("num_div_normalize");label("num_div_remainder");mov(0,24);
+            label("num_div_normalize");call("num_normalize");restoreBig();
+        }
+        // Integer exponentiation by squaring. Oversized nontrivial exponents
+        // cannot produce a result within the configured finite heap.
+        void bigPowerRuntime(){
+            label("num_pow");imm(2,1);cmp(0,2);bc(EQ,"num_pow_one");andReg(3,0,2);zeroCmp(3);bc(EQ,"num_pow_boxed_exp");asr1(3,0);zeroCmp(3);bc(MI,"trap");branch("num_pow_trivial");
+            label("num_pow_boxed_exp");ld(3,0,0);zeroCmp(3);bc(MI,"trap");
+            label("num_pow_trivial");imm(3,1);cmp(1,3);bc(EQ,"num_pow_zero");imm(3,3);cmp(1,3);bc(EQ,"num_pow_one");imm(3,-1);cmp(1,3);bc(NE,"num_pow_general");
+            imm(2,1);andReg(3,0,2);zeroCmp(3);bc(EQ,"num_pow_parity_box");asr1(3,0);branch("num_pow_parity");label("num_pow_parity_box");ld(3,0,16);
+            label("num_pow_parity");andReg(3,3,2);zeroCmp(3);bc(EQ,"num_pow_one");imm(0,-1);emit(0xd65f03c0);
+            label("num_pow_zero");imm(0,1);emit(0xd65f03c0);label("num_pow_one");imm(0,3);emit(0xd65f03c0);
+            label("num_pow_general");imm(2,1);andReg(3,0,2);zeroCmp(3);bc(EQ,"memory_trap");asr1(0,0);imm(3,((heapEnd-HEAP_START)/8)*32);cmp(0,3);bc(HI,"memory_trap");
+            push(30);push(19);push(20);push(21);mov(19,1);mov(20,0);imm(21,3);
+            label("num_pow_loop");zeroCmp(20);bc(EQ,"num_pow_done");imm(3,1);andReg(4,20,3);zeroCmp(4);bc(EQ,"num_pow_half");mov(0,19);mov(1,21);call("num_mul");mov(21,0);
+            label("num_pow_half");imm(3,2);udiv(20,20,3);zeroCmp(20);bc(EQ,"num_pow_done");mov(0,19);mov(1,19);call("num_mul");mov(19,0);branch("num_pow_loop");
+            label("num_pow_done");mov(0,21);pop(21);pop(20);pop(19);pop(30);emit(0xd65f03c0);
         }
         void runtime(){
             label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
