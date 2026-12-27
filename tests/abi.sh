@@ -21,3 +21,11 @@ test ! -e "$tmp/bad.elf"
         ./virelc --target arm64-virt-runtime "$tmp/negative.vir" -o "$tmp/negative.elf" --native-object "$tmp/words.o" --mmu "$mode"
         run_image "$tmp/negative.elf" 'Virel trap: memory capability bounds, alignment or width violation'
     done
+"$cc" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector examples/abi/bridge.c -o "$tmp/bridge.o"
+echo 'io.println(native.bridge(0)); io.println(native.tail(18446744073709551615))' >"$tmp/link.vir"
+link(){
+ ./virelc --target arm64-virt-runtime "$tmp/link.vir" -o "$tmp/link.elf" --mmu on --native-object "$tmp/bridge.o" "$@"
+}
+if link || link --native-object "$tmp/bridge.o"; then exit 1; fi
+link --native-object "$tmp/words.o"
+run_image "$tmp/link.elf" '0\n0'
