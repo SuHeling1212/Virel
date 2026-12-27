@@ -157,7 +157,7 @@ final class RuntimeArm64 {
     static final Map<String,Integer> CORE_BUILTINS=Map.ofEntries(
         Map.entry("number",1),Map.entry("boolean",1),Map.entry("type",1),Map.entry("is",2),Map.entry("assert",1),
         Map.entry("math.abs",1),Map.entry("math.min",2),Map.entry("math.max",2),Map.entry("math.floor",1),Map.entry("math.ceil",1),Map.entry("math.round",1),Map.entry("math.pow",2),Map.entry("math.gcd",2),Map.entry("math.lcm",2),Map.entry("math.sum",1),Map.entry("math.sqrt",1));
-    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.waitDevice","Timer.arm","Timer.interrupts","CPU.level","CPU.id","CPU.create","CPU.resume","CPU.release","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value","CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB","Shared.load","Shared.store","Shared.fetchAdd","Shared.fence");
+    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.waitDevice","Timer.arm","Timer.interrupts","CPU.level","CPU.id","Pages.allocate","Pages.free","Pages.map","Pages.unmap","CPU.create","CPU.resume","CPU.release","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value","CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB","Shared.load","Shared.store","Shared.fetchAdd","Shared.fence");
     static boolean capability(Ty t){return t==Ty.MEMORY||t==Ty.UART||t==Ty.REGISTER;}
     record Fix(int index,String label,int bits){}
     record Function(Node node,List<Node> params,Klass owner,boolean constructor){}
@@ -394,6 +394,10 @@ final class RuntimeArm64 {
         if(m==null)return Ty.VOID;Unit u=methodUnit(m,args,n);call(u.label);finishCall(cleanup);return u.result;
     }
     void capArity(Node n,String name,int count){
+        if(name.startsWith("Pages.")){
+            if(tasks==null||count!=Pages.arity(name))throw error(n,"page operation requires tasks and correct arity");
+            return;
+        }
         if(name.equals("CPU.yield")){
             if(!user||count!=0)throw error(n,"CPU.yield() requires an EL0 task");
             return;
@@ -438,6 +442,10 @@ final class RuntimeArm64 {
     }
     Ty capCallType(Node n,String name,List<Ty> args){
         capArity(n,name,args.size());
+        if(name.startsWith("Pages.")){
+            for(Ty t:args)checkKnown(t,Ty.INT,n);
+            return args.isEmpty()?Ty.INT:Ty.BOOL;
+        }
         if(name.equals("device.get")||name.equals("hardware.register")){deviceId(n,name);return name.equals("device.get")?Ty.UART:Ty.REGISTER;}
         if(name.equals("Memory.allocate")){for(Ty t:args)checkKnown(t,Ty.INT,n);return Ty.MEMORY;}
         if(name.equals("Timer.waitDevice")){checkKnown(args.getFirst(),Ty.INT,n);return Ty.INT;}
@@ -471,6 +479,7 @@ final class RuntimeArm64 {
             case "Shared.load","Shared.store","Shared.fetchAdd","Shared.fence"->UserContext.shared(this,name);
             case "CPU.yield"->emit(0xd4000041);
             case "CPU.value"->{imm(1,UserContext.VALUE);ld(0,1,0);call("cap_uencode");}
+            case "Pages.allocate","Pages.free","Pages.map","Pages.unmap"->Pages.emit(this,name);
             case "CPU.create","CPU.resume","CPU.release"->tasks.dispatch(this,name);
             case "CPU.resumeA","CPU.resumeB"->{call(name.endsWith("A")?"enter0":"enter1");call("num_encode");}
             case "CPU.level"->{emit(0xd5384240);imm(1,4);udiv(0,0,1);call("num_encode");}
@@ -2003,7 +2012,7 @@ final class RuntimeArm64 {
         emit(0xd5034fdf); // mask DAIF during bootstrap
         imm(0,Arm64.LOAD+labels.get("mmu_vectors")*4L);emit(0xd518c000); // VBAR_EL1
         emit(0xd5033fdf);
-        imm(9,PT_ROOT);imm(10,tasks!=null?PT_ROOT+0x40000:PT_STACK+(timer()?8192:4096));
+        imm(9,PT_ROOT);imm(10,tasks!=null?PT_ROOT+0x41000:PT_STACK+(timer()?8192:4096));
         label("mmu_clear");cmp(9,10);bc(HS,"mmu_tables");st(31,9,0);addi(9,9,8);branch("mmu_clear");
         label("mmu_tables");
         tableEntry(PT_ROOT,0,PT_LOW|3);tableEntry(PT_ROOT,1,PT_RAM|3);

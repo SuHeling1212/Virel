@@ -57,7 +57,7 @@ final class UserContext {
         if(name.equals("Shared.fence")){a.emit(0xd5033bbf);return;}
         boolean load=name.equals("Shared.load");
         if(!load)a.push(1);
-        a.call("cap_u64");a.imm(1,512);a.cmp(0,1);a.bc(RuntimeArm64.HS,"trap");
+        a.call("cap_u64");a.imm(1,a.user?257*512:512);a.cmp(0,1);a.bc(RuntimeArm64.HS,"trap");
         a.imm(1,3);a.lslv(0,0,1);a.imm(1,a.user?0x81200000L:PAGE);a.add(2,1,0);
         if(load)a.emit(0xc8dffc40); // LDAR x0,[x2]
         else{
@@ -92,7 +92,9 @@ final class UserContext {
                 String clear=a.fresh("scrub");a.label(clear);
                 a.st(31,5,0);a.addi(5,5,8);a.cmp(5,6);a.bc(RuntimeArm64.LO,clear);
                 for(int k=0;k<=288;k+=8)a.st(31,3,k);
-                a.tableEntry(grant(i),0,0);
+                a.imm(5,grant(i));a.imm(6,grant(i)+4096);
+                String wipe=a.fresh("wipe_grants");a.label(wipe);a.st(31,5,0);
+                a.addi(5,5,8);a.cmp(5,6);a.bc(RuntimeArm64.LO,wipe);
                 a.tableEntry(context(i),32,0x80000000L);
                 a.tableEntry(context(i),33,0x340);
                 a.tableEntry(context(i),31,0x805fffd0L);

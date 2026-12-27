@@ -89,3 +89,23 @@ io.println(CPU.value())
 VIR
 build "$t/dynamic.vir" "$d/a.vir" "$d/b.vir"
 run_image "$t/main" '0\n2\n2\n2\ntrue\n-1\nfalse\n2\n4\n52'
+echo 'io.print(Shared.fetchAdd(512,7)); CPU.yield(); Shared.load(512)' >"$t/p.vir"
+cat >"$t/pg.vir" <<'VIR'
+a=CPU.create()
+b=CPU.create()
+p=Pages.allocate()
+io.println(Pages.map(a,1,p))
+io.println(Pages.map(b,1,p))
+io.println(Pages.map(a,0,p))
+CPU.resume(a,10000000)
+io.println(CPU.value())
+CPU.resume(b,10000000)
+io.println(CPU.value())
+io.println(Pages.unmap(a,1))
+io.println(Pages.free(p))
+io.println(Pages.free(p))
+CPU.resume(b,10000000)
+io.println(CPU.resume(b,10000000))
+VIR
+build "$t/pg.vir" "$t/p.vir" "$d/b.vir"
+run_image "$t/main" 'true\ntrue\nfalse\n48\n55\ntrue\ntrue\nfalse\n3'
