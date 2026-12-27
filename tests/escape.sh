@@ -18,3 +18,14 @@ echo 'class P { x=1 }; func read(p) { return p.x }; p=new P(); f=bind(read,p); p
 check "$tmp/b.vir" '6'
 echo 'class P { x=1; init() { io.println("init") } }; p=new P(); io.println(p.x)' > "$tmp/c.vir"
 check "$tmp/c.vir" 'init\n1'
+cat > "$tmp/inline.vir" <<'VIR'
+class Point { x=0; y=0; init(a,b){ this.x=a; this.y=b }; func unused(){ return this.x } }
+func square(a) { return a*a }
+func run(n) { p=new Point(n,3); p.y=square(n); return p.x+p.y }
+io.println(run(7))
+x=3
+io.println(square(x++))
+io.println(x)
+VIR
+check "$tmp/inline.vir" '56\n9\n4'
+grep 'scalar objects=1, inlined=1' "$tmp/log"

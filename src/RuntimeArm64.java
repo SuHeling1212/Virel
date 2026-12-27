@@ -2170,6 +2170,8 @@ final class RuntimeArm64 {
         ScalarPass pass=new ScalarPass(this);
         EscapePass escape=new EscapePass(this);
         Node optimized=pass.optimize(escape.optimize(program));
+        InlinePass inline=new InlinePass(this);
+        optimized=inline.optimize(optimized);
         FlowIR ir=new FlowIR(this);
         optimized=ir.optimize(optimized);
         if(optimized==program)return checked;
@@ -2181,7 +2183,7 @@ final class RuntimeArm64 {
         catch(Diagnostic unsupported){return checked;}
         optBudget=next.optBudget;
         if(candidate.length>=checked.length)return checked;
-        System.out.println("Flow IR "+ir.stats()+", scalar objects="+escape.replaced);
+        System.out.println("Flow IR "+ir.stats()+", scalar objects="+escape.replaced+", inlined="+inline.count);
         System.out.println("O3 propagated="+pass.propagated+", eliminated="+pass.removed+", specialized="+pass.calls+", scalar fields="+pass.scalars);
         return candidate;
     }

@@ -3,7 +3,7 @@ import java.util.*;
 /** Scalar replacement of method-local, unaliased data records. */
 final class EscapePass {
     private final RuntimeArm64 backend;
-    private record Candidate(Node creation, RuntimeArm64.Klass type, String prefix){}
+    private record Candidate(Node creation, RuntimeArm64.Klass type, String prefix,Map<String,Node> fields){}
     private static final class Limit extends RuntimeException {}
     private final Map<String,Candidate> records=new LinkedHashMap<>();
     private int serial;
@@ -11,12 +11,38 @@ final class EscapePass {
     EscapePass(RuntimeArm64 backend){this.backend=backend;}
     private void tick(){if(!backend.optStep())throw new Limit();}
     private boolean eligible(RuntimeArm64.Klass k){
-        if(k==null||k.base!=null||!k.methods.isEmpty()||k.fields.isEmpty()||k.fields.size()>12)return false;
+        if(k==null||k.base!=null||k.fields.isEmpty()||k.fields.size()>12)return false;
         for(var f:k.fields.values()){
             tick();
             if(backend.compactLiteral(f.initial())==null)return false;
         }
         return true;
+    }
+    // Inline only constructors composed entirely of this.field = parameter
+    // or literal. Never erase an effectful initializer or argument.
+    private Map<String,Node> initializers(RuntimeArm64.Klass k,Node creation,String target){
+        Map<String,Node> init=new LinkedHashMap<>();
+        for(var f:k.fields.values())init.put(f.name(),f.initial());
+        int n=creation.children().size();
+        var ctor=k.methods.get("init/"+n);
+        if(ctor==null)return n==0?init:null;
+        Map<String,Node> args=new HashMap<>();
+        for(int i=0;i<n;i++){
+            Node arg=creation.children().get(i);
+            if(backend.compactLiteral(arg)==null&&(!arg.tag().equals("name")||arg.value().equals(target)))return null;
+            args.put(ctor.function().params().get(i+1).value(),arg);
+        }
+        for(Node stmt:ctor.function().node().children().getLast().children()){
+            tick();
+            if(!stmt.tag().equals("assign")||!"=".equals(stmt.value()))return null;
+            Node l=stmt.children().getFirst(),r=stmt.children().getLast();
+            if(!l.tag().equals("member")||!init.containsKey(l.value())||
+               !l.children().getFirst().tag().equals("name")||!"this".equals(l.children().getFirst().value()))return null;
+            Node source=r.tag().equals("name")?args.get(r.value()):backend.compactLiteral(r)!=null?r:null;
+            if(source==null)return null;
+            init.put(l.value(),source);
+        }
+        return init;
     }
     private void discover(Node block){
         records.clear();
@@ -25,10 +51,12 @@ final class EscapePass {
             tick();
             if(!n.tag().equals("assign")||!n.value().equals("="))continue;
             Node l=n.children().getFirst(),r=n.children().getLast();
-            if(!l.tag().equals("name")||!r.tag().equals("new")||!r.children().isEmpty())continue;
+            if(!l.tag().equals("name")||!r.tag().equals("new"))continue;
             var k=backend.classes.get(r.value());
             if(!eligible(k))continue;
-            if(records.put(l.value(),new Candidate(n,k,"$scalar"+serial+++"$"))!=null)rejected.add(l.value());
+            var fields=initializers(k,r,l.value());
+            if(fields==null)continue;
+            if(records.put(l.value(),new Candidate(n,k,"$scalar"+serial+++"$",fields))!=null)rejected.add(l.value());
         }
         for(String name:rejected)records.remove(name);
     }
@@ -62,7 +90,7 @@ final class EscapePass {
                 List<Node> init=new ArrayList<>();
                 for(var f:c.type.fields.values()){
                     tick();
-                    init.add(new Node("assign","=",n.at(),List.of(local(n,c,f.name()),f.initial())));
+                    init.add(new Node("assign","=",n.at(),List.of(local(n,c,f.name()),c.fields.get(f.name()))));
                 }
                 replaced++;
                 return new Node("block","",n.at(),init);
