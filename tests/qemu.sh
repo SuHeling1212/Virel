@@ -129,3 +129,9 @@ expected=$(python3 tests/array_library_cases.py "$TMP/array-library-random.vir")
 check arm64-virt-runtime "$TMP/array-library-random.vir" "$expected" 65536
 printf '%s\n' 'x=array.remove([],0)' > "$TMP/array-library-trap.vir"
 check arm64-virt-runtime "$TMP/array-library-trap.vir" 'Virel trap: collection bounds or heap capacity violation'
+
+check arm64-virt-runtime examples/text-library/kernel.vir "$(python3 tests/text_library_expected.py)" 16384
+expected=$(python3 tests/text_library_cases.py "$TMP/text-library-random.vir")
+check arm64-virt-runtime "$TMP/text-library-random.vir" "$expected" 65536
+printf '%s\n' 'x=string.decode([237,160,128])' > "$TMP/text-library-trap.vir"
+check arm64-virt-runtime "$TMP/text-library-trap.vir" 'Virel trap: invalid UTF-8 byte sequence'

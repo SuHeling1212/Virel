@@ -185,3 +185,9 @@ MMIO 偏移和数据错误触发运行期 trap，系统寄存器写入被拒绝�
 ### P3m 当前数组标准库
 
 `array.append(a,value)`、`array.insert(a,index,value)`、`array.remove(a,index)`、`array.slice(a,start,end)`（左闭右开）、`array.concat(a,b)`、`array.reverse(a)`、`array.contains(a,value)`、`array.indexOf(a,value)`（首次匹配索引，未找到返回 -1）、`array.sort(a)` 已支持。插入允许 index 等于长度，删除需要有效已有索引。修改型函数返回新数组值，保留原值语义，允许复用不可变空或单元素数组。查找按语言原本的结构相等、精确数值相等或对象身份进行，保持同质元素类型；排序当前接受 number 数组，采用稳定自底向上归并排序，O(n log n) 次比较。边界、堆容量和数字精度沿用原始安全规则。map/filter 因函数值语义尚未完成，仍待后续实现。
+
+### P3n 当前字符串标准库
+
+`string.split(s,delimiter)`、`string.join(stringArray,separator)`、`string.replace(s,needle,replacement)` 按 Unicode 标量序列匹配字面量，保留空片段（含首尾），替换采用从左至右不重叠匹配。split/replace 的空分隔符明确 trap。trim 移除首尾 Unicode White_Space 字符。upper/lower 为无区域设置的 Unicode 简单单码点大小写映射，数据来自第一代编译器 JDK Character 表并编译为本地决策树；不实现多码点扩展或上下文区域相关转换，映射版本随 bootstrap JDK 的 Unicode 数据版本。
+
+`string.encode(s)` 返回 number 数组，每个元素为 0..255 的 UTF-8 字节；`string.decode(bytes)` 严格验证整数范围及 UTF-8 编码，拒绝过长编码、截断、代理码点、超界码点和无效前导/续字节。空串、NUL、多字节字符及辅助平面码点保持无损。当前唯一默认编码为 UTF-8。

@@ -263,3 +263,14 @@ Existing explicitly linked `math.*` declarations keep their names and overloads;
 ```
 
 The native array library now supports append, insert (index 0..length), remove (index 0..length-1), half-open slice, concat, reverse, contains, indexOf (first match or -1), and sort of number arrays. Array transformations preserve value semantics and return new array values (trivial sorts may reuse immutable storage). Nested collection equality and reference identity use the same rules as the language's equality operator. Type checks enforce homogeneous elements and compatible concatenation. Numeric sort is a stable bottom-up merge sort with O(n log n) comparisons and two checked work buffers; all original array contents remain unchanged. Callback-based map/filter require the pending function-value implementation.
+
+## P3n: Unicode text and UTF-8 standard library
+
+```sh
+./virelc --target arm64-virt-runtime examples/text-library/kernel.vir -o build/text-library.elf --heap-bytes 16384
+./tests/text_library.sh
+```
+
+Native string split/join/replace use literal scalar-sequence delimiters and retain empty pieces, including trailing ones; split and replace reject an empty delimiter. Replace processes non-overlapping matches. Trim removes Unicode White_Space at both ends. Upper/lower implement locale-independent **simple** Unicode one-code-point case mapping from the bootstrap Java Character tables, compiled into native decision trees only when case conversion is referenced. They do not perform expansions such as full uppercase sharp-s or contextual/locale-specific casing. This mapping uses the bootstrap JDK's Unicode database version.
+
+`string.encode(s)` produces an array of unsigned UTF-8 byte numbers; `string.decode(bytes)` validates exact 0..255 integer elements and strict UTF-8, rejecting overlong, truncated, surrogate, out-of-range and malformed sequences. Both preserve embedded NUL and supplementary scalars. No text library in the host OS or JVM is needed when the generated image executes.

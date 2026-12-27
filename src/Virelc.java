@@ -325,6 +325,8 @@ public final class Virelc {
         final Map<String,Klass> classes=new LinkedHashMap<>();Klass currentClass;
         static final Map<String,Integer> STRING_BUILTINS=Map.of("string",1,"string.length",1,"string.codePointAt",2,"string.fromCodePoint",1,"string.slice",3,"string.indexOf",2,"string.contains",2);
         static final Map<String,Integer> MAP_BUILTINS=Map.of("map.get",2,"map.put",3,"map.remove",2,"map.contains",2,"map.keys",1,"map.values",1,"map.merge",2,"map.empty",1);
+        static final Map<String,Integer> TEXT_BUILTINS=Map.of("string.split",2,"string.join",2,"string.replace",3,"string.trim",1,"string.upper",1,"string.lower",1,"string.encode",1,"string.decode",1);
+        boolean needsCaseTables;
         static final Map<String,Integer> ARRAY_BUILTINS=Map.of("array.append",2,"array.insert",3,"array.remove",2,"array.slice",3,"array.concat",2,"array.reverse",1,"array.contains",2,"array.indexOf",2,"array.sort",1);
         final Map<Ty,String> arrayFindLabels=new LinkedHashMap<>();
         static final Map<String,Integer> CORE_BUILTINS=Map.ofEntries(
@@ -756,6 +758,23 @@ public final class Virelc {
                 default->throw error(n,"unsupported runtime operator: "+op);
             }
         }
+        Ty textCallType(String name,List<Ty> args,Node n){
+            if(args.size()!=TEXT_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+            switch(name){
+                case "string.decode"->checkKnown(args.get(0),Ty.ARRAY,n);
+                case "string.join"->{checkKnown(args.get(0),arrayOf(Ty.STRING,n),n);checkKnown(args.get(1),Ty.STRING,n);}
+                default->{for(Ty t:args)checkKnown(t,Ty.STRING,n);}
+            }
+            return name.equals("string.split")?arrayOf(Ty.STRING,n):name.equals("string.encode")?Ty.ARRAY:Ty.STRING;
+        }
+        Ty textCall(Node n,String name){
+            int count=n.children.size()-1;if(count!=TEXT_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+            List<Ty> args=new ArrayList<>();for(int i=1;i<=count;i++){Ty t=expr(n.children.get(i));requireValue(t,n);args.add(t);push(0);}
+            Ty result=textCallType(name,args,n);for(int i=count-1;i>=0;i--)pop(i);
+            if(name.equals("string.upper")||name.equals("string.lower")){needsCaseTables=true;imm(1,name.equals("string.upper")?0:1);call("string_case");}
+            else call(name.replace('.','_'));
+            return result;
+        }
         Ty arrayCallType(String name,List<Ty> args,Node n){
             if(args.size()!=ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
             Ty t=args.get(0);
@@ -829,6 +848,7 @@ public final class Virelc {
         }
         Ty invoke(Node n){
             String name=a.path(n.children.get(0));int count=n.children.size()-1;
+            if(TEXT_BUILTINS.containsKey(name))return textCall(n,name);
             if(ARRAY_BUILTINS.containsKey(name))return arrayCall(n,name);
             if(CORE_BUILTINS.containsKey(name))return coreCall(n,name);
             if(CAP_BUILTINS.contains(name))return capCall(n,name);
@@ -954,6 +974,7 @@ public final class Virelc {
                 if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return name.equals("string.contains")?Ty.BOOL:Set.of("string.length","string.codePointAt","string.indexOf").contains(name)?Ty.INT:Ty.STRING;}
                 if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and value");return arrayOf(args.get(1),n);}
                 if(MAP_BUILTINS.containsKey(name)){if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return mapCallType(name,args,n);}
+                if(TEXT_BUILTINS.containsKey(name))return textCallType(name,args,n);
                 if(ARRAY_BUILTINS.containsKey(name))return arrayCallType(name,args,n);
                 if(CORE_BUILTINS.containsKey(name))return coreType(name,args,n);
                 if(CAP_BUILTINS.contains(name))return capCallType(n,name,args);
@@ -992,6 +1013,7 @@ public final class Virelc {
                 else if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");}
                 else if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
                 else if(MAP_BUILTINS.containsKey(name)){if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
+                else if(TEXT_BUILTINS.containsKey(name)){if(count!=TEXT_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
                 else if(ARRAY_BUILTINS.containsKey(name)){if(count!=ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
                 else if(CORE_BUILTINS.containsKey(name)){if(count!=CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
                 else if(CAP_BUILTINS.contains(name)){capArity(n,name,count);if(name.equals("device.get")||name.equals("hardware.register"))deviceId(n,name);}
@@ -1684,11 +1706,85 @@ public final class Virelc {
             label("array_sort_swap");mov(3,19);mov(19,20);mov(20,3);add(22,22,22);branch("array_sort_pass");
             label("array_sort_done");mov(0,19);restoreBig();
         }
+        void unicodeCaseTree(List<int[]> entries,int lo,int hi){
+            if(lo>=hi){emit(0xd65f03c0);return;}
+            int mid=(lo+hi)>>>1;int[] pair=entries.get(mid);String diff=fresh("case_diff"),left=fresh("case_left");
+            imm(1,pair[0]);cmp(0,1);bc(NE,diff);imm(0,pair[1]);emit(0xd65f03c0);label(diff);bc(LO,left);unicodeCaseTree(entries,mid+1,hi);label(left);unicodeCaseTree(entries,lo,mid);
+        }
+        void utfByteStore(int reg,int array,int offset){add(7,reg,reg);addi(7,7,1);imm(4,8);madd(5,offset,4,array);st(7,5,8);addi(offset,offset,1);}
+        void textLibraryRuntime(){
+            // Search from a raw scalar index without allocating or rescanning the prefix.
+            label("string_find_from");ld(3,0,0);ld(4,1,0);cmp(4,3);bc(HI,"str_notfound");sub(5,3,4);mov(6,2);addi(0,0,8);addi(1,1,8);imm(2,8);
+            label("string_find_outer");cmp(6,5);bc(HI,"str_notfound");madd(7,6,2,0);mov(8,1);mov(9,4);
+            label("string_find_inner");zeroCmp(9);bc(EQ,"string_find_found");ld(10,7,0);ld(11,8,0);cmp(10,11);bc(NE,"string_find_next");addi(7,7,8);addi(8,8,8);subi(9,9,1);branch("string_find_inner");
+            label("string_find_next");addi(6,6,1);branch("string_find_outer");label("string_find_found");mov(0,6);emit(0xd65f03c0);
+
+            label("string_split");saveBig();mov(19,0);mov(20,1);ld(21,19,0);ld(22,20,0);zeroCmp(22);bc(EQ,"text_delimiter_trap");imm(23,0);imm(24,1);
+            label("string_split_count");mov(0,19);mov(1,20);mov(2,23);call("string_find_from");zeroCmp(0);bc(MI,"string_split_alloc");add(23,0,22);addi(24,24,1);branch("string_split_count");
+            label("string_split_alloc");mov(0,24);call("alloc_array");mov(25,0);imm(23,0);imm(26,0);
+            label("string_split_parts");mov(0,19);mov(1,20);mov(2,23);call("string_find_from");mov(27,0);zeroCmp(0);bc(GE,"string_split_cut");mov(0,21);
+            label("string_split_cut");mov(2,0);mov(0,19);mov(1,23);call("string_slice");imm(3,8);madd(4,26,3,25);st(0,4,8);zeroCmp(27);bc(MI,"string_split_done");add(23,27,22);addi(26,26,1);branch("string_split_parts");
+            label("string_split_done");mov(0,25);restoreBig();
+
+            label("string_join");saveBig();mov(19,0);mov(20,1);ld(21,19,0);ld(22,20,0);imm(23,0);imm(24,0);
+            label("string_join_length");cmp(24,21);bc(HS,"string_join_alloc");imm(3,8);madd(4,24,3,19);ld(4,4,8);ld(4,4,0);add(23,23,4);zeroCmp(24);bc(EQ,"string_join_check");add(23,23,22);
+            label("string_join_check");imm(4,(heapEnd-HEAP_START)/8);cmp(23,4);bc(HI,"memory_trap");addi(24,24,1);branch("string_join_length");
+            label("string_join_alloc");mov(0,23);call("alloc_array");mov(25,0);imm(24,0);imm(26,0);
+            label("string_join_items");cmp(24,21);bc(HS,"string_join_done");zeroCmp(24);bc(EQ,"string_join_item");imm(6,0);
+            label("string_join_sep");cmp(6,22);bc(HS,"string_join_item");imm(3,8);madd(4,6,3,20);ld(5,4,8);madd(4,26,3,25);st(5,4,8);addi(6,6,1);addi(26,26,1);branch("string_join_sep");
+            label("string_join_item");imm(3,8);madd(4,24,3,19);ld(27,4,8);ld(7,27,0);imm(6,0);
+            label("string_join_copy");cmp(6,7);bc(HS,"string_join_next");imm(3,8);madd(4,6,3,27);ld(5,4,8);madd(4,26,3,25);st(5,4,8);addi(6,6,1);addi(26,26,1);branch("string_join_copy");
+            label("string_join_next");addi(24,24,1);branch("string_join_items");label("string_join_done");mov(0,25);restoreBig();
+
+            label("string_replace");push(30);push(19);mov(19,2);call("string_split");mov(1,19);call("string_join");pop(19);pop(30);emit(0xd65f03c0);
+            label("text_delimiter_trap");text("Virel trap: empty string delimiter\r\n");branch("halt");
+
+            // Unicode White_Space property, including nonbreaking spaces.
+            label("unicode_space");
+            for(int[] range:new int[][]{{9,13},{32,32},{0x85,0x85},{0xa0,0xa0},{0x1680,0x1680},{0x2000,0x200a},{0x2028,0x2029},{0x202f,0x202f},{0x205f,0x205f},{0x3000,0x3000}}){
+                String next=fresh("space_next");imm(1,range[0]);cmp(0,1);bc(LO,next);imm(1,range[1]);cmp(0,1);bc(LE,"unicode_space_yes");label(next);
+            }
+            imm(0,0);emit(0xd65f03c0);label("unicode_space_yes");imm(0,1);emit(0xd65f03c0);
+            label("string_trim");saveBig();mov(19,0);imm(20,0);ld(21,19,0);
+            label("string_trim_start");cmp(20,21);bc(HS,"string_trim_cut");imm(3,8);madd(4,20,3,19);ld(0,4,8);call("unicode_space");zeroCmp(0);bc(EQ,"string_trim_end");addi(20,20,1);branch("string_trim_start");
+            label("string_trim_end");cmp(20,21);bc(HS,"string_trim_cut");subi(3,21,1);imm(4,8);madd(5,3,4,19);ld(0,5,8);call("unicode_space");zeroCmp(0);bc(EQ,"string_trim_cut");subi(21,21,1);branch("string_trim_end");
+            label("string_trim_cut");mov(0,19);mov(1,20);mov(2,21);call("string_slice");restoreBig();
+
+            if(needsCaseTables){
+                label("string_case");saveBig();mov(19,0);mov(23,1);ld(20,19,0);mov(0,20);call("alloc_array");mov(22,0);imm(21,0);
+                label("string_case_loop");cmp(21,20);bc(HS,"string_case_done");imm(3,8);madd(4,21,3,19);ld(0,4,8);zeroCmp(23);bc(NE,"string_case_lower");call("unicode_upper");branch("string_case_store");
+                label("string_case_lower");call("unicode_lower");label("string_case_store");imm(3,8);madd(4,21,3,22);st(0,4,8);addi(21,21,1);branch("string_case_loop");
+                label("string_case_done");mov(0,22);restoreBig();
+                for(boolean upper:new boolean[]{true,false}){List<int[]> map=new ArrayList<>();for(int cp=0;cp<=0x10ffff;cp++){int v=upper?Character.toUpperCase(cp):Character.toLowerCase(cp);if(v!=cp)map.add(new int[]{cp,v});}label(upper?"unicode_upper":"unicode_lower");unicodeCaseTree(map,0,map.size());}
+            }
+
+            label("utf8_width");imm(1,0x80);cmp(0,1);bc(LO,"utf8_one");imm(1,0x800);cmp(0,1);bc(LO,"utf8_two");imm(1,0x10000);cmp(0,1);bc(LO,"utf8_three");imm(0,4);emit(0xd65f03c0);
+            label("utf8_one");imm(0,1);emit(0xd65f03c0);label("utf8_two");imm(0,2);emit(0xd65f03c0);label("utf8_three");imm(0,3);emit(0xd65f03c0);
+            label("string_encode");saveBig();mov(19,0);ld(20,19,0);imm(21,0);imm(22,0);
+            label("utf8_count");cmp(21,20);bc(HS,"utf8_alloc");imm(3,8);madd(4,21,3,19);ld(0,4,8);call("utf8_width");add(22,22,0);addi(21,21,1);branch("utf8_count");
+            label("utf8_alloc");mov(0,22);call("alloc_array");mov(23,0);imm(21,0);imm(24,0);
+            label("utf8_encode_loop");cmp(21,20);bc(HS,"utf8_encode_done");imm(3,8);madd(4,21,3,19);ld(25,4,8);mov(0,25);call("utf8_width");mov(27,0);imm(3,1);cmp(27,3);bc(EQ,"utf8_encode_one");imm(3,2);cmp(27,3);bc(EQ,"utf8_encode_two");imm(3,3);cmp(27,3);bc(EQ,"utf8_encode_three");imm(26,262144);imm(6,240);branch("utf8_encode_lead");
+            label("utf8_encode_two");imm(26,64);imm(6,192);branch("utf8_encode_lead");label("utf8_encode_three");imm(26,4096);imm(6,224);
+            label("utf8_encode_lead");udiv(3,25,26);msub(25,3,26,25);add(3,3,6);utfByteStore(3,23,24);
+            label("utf8_encode_cont");imm(4,64);udiv(26,26,4);udiv(3,25,26);msub(25,3,26,25);addi(3,3,128);utfByteStore(3,23,24);imm(4,1);cmp(26,4);bc(NE,"utf8_encode_cont");branch("utf8_encode_next");
+            label("utf8_encode_one");utfByteStore(25,23,24);
+            label("utf8_encode_next");addi(21,21,1);branch("utf8_encode_loop");label("utf8_encode_done");mov(0,23);restoreBig();
+
+            label("utf8_read_byte");ld(3,0,0);cmp(1,3);bc(HS,"utf8_trap");imm(3,8);madd(4,1,3,0);ld(0,4,8);imm(3,1);andReg(4,0,3);zeroCmp(4);bc(EQ,"utf8_trap");asr1(0,0);imm(3,255);cmp(0,3);bc(HI,"utf8_trap");emit(0xd65f03c0);
+            label("string_decode");saveBig();mov(19,0);ld(20,19,0);mov(0,20);call("alloc_array");mov(22,0);imm(21,0);imm(23,0);
+            label("utf8_decode_loop");cmp(21,20);bc(HS,"utf8_decode_done");mov(0,19);mov(1,21);call("utf8_read_byte");addi(21,21,1);mov(24,0);imm(3,128);cmp(24,3);bc(LO,"utf8_decode_store");imm(3,0xc2);cmp(24,3);bc(LO,"utf8_trap");imm(3,0xe0);cmp(24,3);bc(LO,"utf8_decode_two");imm(3,0xf0);cmp(24,3);bc(LO,"utf8_decode_three");imm(3,0xf4);cmp(24,3);bc(HI,"utf8_trap");subi(24,24,0xf0);imm(25,3);imm(26,0x10000);branch("utf8_decode_cont");
+            label("utf8_decode_two");subi(24,24,0xc0);imm(25,1);imm(26,0x80);branch("utf8_decode_cont");label("utf8_decode_three");subi(24,24,0xe0);imm(25,2);imm(26,0x800);
+            label("utf8_decode_cont");mov(0,19);mov(1,21);call("utf8_read_byte");addi(21,21,1);imm(3,128);cmp(0,3);bc(LO,"utf8_trap");imm(3,191);cmp(0,3);bc(HI,"utf8_trap");subi(0,0,128);imm(3,64);madd(24,24,3,0);subi(25,25,1);zeroCmp(25);bc(NE,"utf8_decode_cont");
+            cmp(24,26);bc(LO,"utf8_trap");imm(3,0x10ffff);cmp(24,3);bc(HI,"utf8_trap");imm(3,0xd800);cmp(24,3);bc(LO,"utf8_decode_store");imm(3,0xdfff);cmp(24,3);bc(LE,"utf8_trap");
+            label("utf8_decode_store");imm(3,8);madd(4,23,3,22);st(24,4,8);addi(23,23,1);branch("utf8_decode_loop");
+            label("utf8_decode_done");st(23,22,0);mov(0,22);restoreBig();
+            label("utf8_trap");text("Virel trap: invalid UTF-8 byte sequence\r\n");branch("halt");
+        }
         void runtime(){
             label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
             // Signed decimal formatting, unsigned absolute magnitude; handles Long.MIN_VALUE.
             label("printnum");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"print_big_num");emit(0x9341fc00);label("print_raw");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
-            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();hardwareRuntime();coreRuntime();arrayLibraryRuntime();
+            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();hardwareRuntime();coreRuntime();arrayLibraryRuntime();textLibraryRuntime();
             label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
         }
         byte[] image(Node program){
@@ -1740,7 +1836,7 @@ public final class Virelc {
                     if(p!=null){edge(ctrl,control(p.key));for(int i=0;i<args.size();i++)edge(args.get(i),var(p.key,p.params.get(i).value));edge(ret(p.key),out);String e=point(scope,n,"invoke-effects");edge(effects(p.key),e);edge(ctrl,e);edge(e,effects(scope));}
                     else if(name.equals("io.print")||name.equals("io.println")||name.equals("hardware.halt")||name.equals("assert")){
                         String sink=point(scope,n,"effect:"+name);for(String a:args)edge(a,sink);edge(ctrl,sink);edge(sink,out);edge(sink,effects(scope));
-                    }else if(PURE.contains(name)||RuntimeArm64.CORE_BUILTINS.containsKey(name)||RuntimeArm64.ARRAY_BUILTINS.containsKey(name)){for(String a:args)edge(a,out);if(name.equals("Memory.sizeOf"))edge(STATE,out);}
+                    }else if(PURE.contains(name)||RuntimeArm64.CORE_BUILTINS.containsKey(name)||RuntimeArm64.ARRAY_BUILTINS.containsKey(name)||RuntimeArm64.TEXT_BUILTINS.containsKey(name)){for(String a:args)edge(a,out);if(name.equals("Memory.sizeOf"))edge(STATE,out);}
                     else {for(String a:args)edge(a,out);edge(ctrl,out);external(out);edge(out,effects(scope));if(!name.equals("device.get")&&!name.equals("hardware.register"))edge(out,STATE);}
                 }
                 case "methodcall","supercall","supermethod","new"->{
@@ -1844,7 +1940,7 @@ public final class Virelc {
                 for(Node x:n.children.get(0).children)collect(m,x,inner,exported);
             }else if(n.tag.equals("func")||n.tag.equals("const")||n.tag.equals("class")){
                 String q=qualify(scope,n.value), key=q+(n.tag.equals("func")?"/"+(n.children.size()-1):"");
-                if(Set.of("io.print","io.println","hardware.halt","array.fill").contains(q)||RuntimeArm64.STRING_BUILTINS.containsKey(q)||RuntimeArm64.MAP_BUILTINS.containsKey(q)||(RuntimeArm64.CORE_BUILTINS.containsKey(q)&&!q.startsWith("math."))||RuntimeArm64.ARRAY_BUILTINS.containsKey(q)||RuntimeArm64.CAP_BUILTINS.contains(q))throw fail(n,"reserved built-in name: "+q);
+                if(Set.of("io.print","io.println","hardware.halt","array.fill").contains(q)||RuntimeArm64.STRING_BUILTINS.containsKey(q)||RuntimeArm64.MAP_BUILTINS.containsKey(q)||(RuntimeArm64.CORE_BUILTINS.containsKey(q)&&!q.startsWith("math."))||RuntimeArm64.TEXT_BUILTINS.containsKey(q)||RuntimeArm64.ARRAY_BUILTINS.containsKey(q)||RuntimeArm64.CAP_BUILTINS.contains(q))throw fail(n,"reserved built-in name: "+q);
                 Symbol sym=new Symbol(key,m.prefix+q,scope,exported,n);
                 if(m.own.putIfAbsent(key,sym)!=null||m.imported.containsKey(key))throw fail(n,"duplicate or imported definition: "+key);
                 definitions.add(new Definition(sym,m));
