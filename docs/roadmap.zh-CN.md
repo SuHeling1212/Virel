@@ -50,3 +50,4 @@
 - M1a 在 examples/boot/arch/virt.vir 提供 Timer 和 Serial 对象。计时从 Timer 创建开始，单位为毫秒。串口仍使用轮询。测试覆盖缺少任一设备授权及 MMU 开关下的裸机输出。
 - M2a 交互式裸机 Shell 位于 examples/boot/kernel.vir。提供 help、echo、uptime、page、halt。TTY 支持回显、退格、Ctrl-U、CR/LF/CRLF 及 128 字符上限，拒绝执行截断或非法行。tests/shell_qemu.py 使用 32 KiB 堆验证交互和重复命令。当前单核 EL1，下一步需要用户态入口、受检系统调用、独立页表、异常恢复及抢占式调度。窗口和图形推迟至文本终端与进程隔离之后。
 - 编译器拆分为 12 个 Java 源文件。词法、语法、模块、影响分析及两个后端独立编译。22 个示例入口与拆分前 ELF 逐字节相同。RuntimeArm64 内部仍包含类型推导、代码生成和运行库。
+- 对象组合支持 array.empty(类名)。examples/tree/kernel.vir 验证共享节点、回边、循环打印与容器销毁。4 KiB 堆、跨模块类型、GC 压力、六项拒绝测试和 MMU 开关两种 QEMU 启动通过。

@@ -59,7 +59,7 @@ final class Modules {
             for(Node x:n.children().get(0).children())collect(m,x,inner,exported);
         }else if(n.tag().equals("func")||n.tag().equals("const")||n.tag().equals("class")){
             String q=qualify(scope,n.value()), key=q+(n.tag().equals("func")?"/"+(n.children().size()-1):"");
-            if(Set.of("io.print","io.println","hardware.halt","array.fill","function").contains(q)||RuntimeArm64.STRING_BUILTINS.containsKey(q)||RuntimeArm64.MAP_BUILTINS.containsKey(q)||(RuntimeArm64.CORE_BUILTINS.containsKey(q)&&!q.startsWith("math."))||RuntimeArm64.IO_BUILTINS.containsKey(q)||RuntimeArm64.TEXT_BUILTINS.containsKey(q)||RuntimeArm64.ARRAY_BUILTINS.containsKey(q)||RuntimeArm64.CAP_BUILTINS.contains(q))throw fail(n,"reserved built-in name: "+q);
+            if(Set.of("io.print","io.println","hardware.halt","array.empty","array.fill","function").contains(q)||RuntimeArm64.STRING_BUILTINS.containsKey(q)||RuntimeArm64.MAP_BUILTINS.containsKey(q)||(RuntimeArm64.CORE_BUILTINS.containsKey(q)&&!q.startsWith("math."))||RuntimeArm64.IO_BUILTINS.containsKey(q)||RuntimeArm64.TEXT_BUILTINS.containsKey(q)||RuntimeArm64.ARRAY_BUILTINS.containsKey(q)||RuntimeArm64.CAP_BUILTINS.contains(q))throw fail(n,"reserved built-in name: "+q);
             Symbol sym=new Symbol(key,m.prefix+q,scope,exported,n);
             if(m.own.putIfAbsent(key,sym)!=null||m.imported.containsKey(key))throw fail(n,"duplicate or imported definition: "+key);
             definitions.add(new Definition(sym,m));
@@ -120,6 +120,14 @@ final class Modules {
                 List<Node> c=new ArrayList<>();c.add(rewrite(m,target.children().get(0),scope,locals,top));
                 for(int i=1;i<n.children().size();i++)c.add(rewrite(m,n.children().get(i),scope,locals,top));
                 return new Node("methodcall",target.value(),n.at(),c);
+            }
+            if ("array.empty".equals(path(target))) {
+                if (n.children().size()!=2) throw fail(n,"array.empty requires one class name");
+                String type=path(n.children().get(1));
+                Symbol declaration=type==null?null:lookup(m,scope,type,n);
+                if (declaration==null || !declaration.node.tag().equals("class"))
+                    throw fail(n,"array.empty requires a visible class name");
+                return new Node("emptyobjects",declaration.internal,n.at(),List.of());
             }
             String p=path(target);Symbol x=p==null?null:lookup(m,scope,p+"/"+(n.children().size()-1),n);
             List<Node> c=new ArrayList<>();c.add(x==null?target:name(target,x.internal));

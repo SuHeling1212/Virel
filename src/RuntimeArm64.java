@@ -190,6 +190,10 @@ final class RuntimeArm64 {
         case "boolean" -> value(Boolean.valueOf(n.value()),n);
         case "string" -> value(n.value(),n);
         case "name" -> consts.containsKey(n.value())?value(consts.get(n.value()),n):load(n.value(),n);
+        case "emptyobjects" -> {
+            Ty type=arrayOf(namedClass(n).type,n);
+            imm(0,0);call("alloc_array");yield type;
+        }
         case "funcref" -> functionValue(n);
         case "valuecall" -> invokeValue(n);
         case "call" -> invoke(n);
@@ -364,6 +368,7 @@ final class RuntimeArm64 {
         }return result;
     }
     Ty defaultFieldType(Node n){
+        if(n.tag().equals("emptyobjects"))return arrayOf(namedClass(n).type,n);
         if(n.tag().equals("funcref"))return functionType(n.value(),n);
         if(n.tag().equals("call")){String name=a.path(n.children().get(0));if(name.equals("Memory.allocate"))return Ty.MEMORY;if(name.equals("device.get")||name.equals("hardware.register")){capArity(n,name,n.children().size()-1);deviceId(n,name);return name.equals("device.get")?Ty.UART:Ty.REGISTER;}}
         if(n.tag().equals("new"))return namedClass(n).type;
@@ -432,7 +437,7 @@ final class RuntimeArm64 {
         for(Klass d:deps)checkDefaultCycles(d,active,done);active.remove(k);done.add(k);
     }
     Node foldField(Node n){
-        if(n.tag().equals("funcref"))return n;
+        if(n.tag().equals("funcref")||n.tag().equals("emptyobjects"))return n;
         if(n.tag().equals("call")&&Set.of("Memory.allocate","device.get","hardware.register").contains(a.path(n.children().get(0)))){
             List<Node> children=new ArrayList<>();children.add(n.children().get(0));for(int i=1;i<n.children().size();i++)children.add(foldField(n.children().get(i)));return new Node("call","",n.at(),children);
         }
@@ -743,6 +748,7 @@ final class RuntimeArm64 {
                 case "boolean"->Ty.BOOL;
                 case "string"->Ty.STRING;
                 case "name"->consts.containsKey(n.value())?constant(consts.get(n.value()),n):vars.getOrDefault(n.value(),Ty.UNKNOWN);
+                case "emptyobjects"->arrayOf(namedClass(n).type,n);
                 case "funcref"->functionType(n.value(),n);
                 case "valuecall"->{Ty fn=expression(n.children().get(0));List<Ty> args=new ArrayList<>();for(int i=1;i<n.children().size();i++)args.add(expression(n.children().get(i)));if(fn==Ty.UNKNOWN||args.contains(Ty.UNKNOWN))yield Ty.UNKNOWN;String key=functionTarget(fn,args.size(),n);if(args.contains(Ty.VOID))throw error(n,"void argument to function value");Unit u=specialize(key,args,n);u.users.add(owner);yield u.result;}
                 case "array"->{Ty e=null;for(Node c:n.children())e=arrayElement(e,expression(c),c);yield arrayOf(e==null?Ty.INT:e,n);}
@@ -850,7 +856,7 @@ final class RuntimeArm64 {
             else if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
             for(int i=1;i<n.children().size();i++)shapeCheck(n.children().get(i));return;
         }
-        if(!Set.of("block","assign","expression","if","while","for","foreach","return","break","continue","empty","number","boolean","string","name","array","map","entry","index","unary","postfix","binary","member","methodcall","new","supermember","supermethod","supercall","funcref","valuecall").contains(n.tag()))
+        if(!Set.of("block","assign","expression","if","while","for","foreach","return","break","continue","empty","number","boolean","string","name","array","map","entry","index","unary","postfix","binary","member","methodcall","new","supermember","supermethod","supercall","funcref","emptyobjects","valuecall").contains(n.tag()))
             throw error(n,"native node not implemented: "+n.tag());
         for(Node c:n.children())shapeCheck(c);
     }

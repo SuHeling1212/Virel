@@ -1,0 +1,20 @@
+class Node {
+    value = 0
+    children = array.empty(Node)
+    init(v) { this.value = v }
+    func add(child) { this.children = array.append(this.children,child) }
+}
+class Tree {
+    root = new Node(1)
+}
+tree = new Tree()
+leaf = new Node(2)
+tree.root.add(leaf)
+tree.root.add(leaf)
+leaf.value = 7
+io.println(tree)
+io.println(tree.root.children[0] == tree.root.children[1])
+leaf.add(tree.root)
+io.println(leaf)
+tree.destroy()
+io.println(leaf.exists())

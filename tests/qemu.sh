@@ -168,3 +168,4 @@ python3 tests/console_qemu.py "$TMP/poll.elf" 00 'READY\ntrue\n0\nfalse'
 check arm64-virt-runtime examples/boot/check.vir 'true\ntrue\nA' 16384 uart0,counter
 ./virelc --target arm64-virt-runtime examples/boot/kernel.vir -o "$TMP/shell.elf" --mmu "${VIREL_QEMU_MMU:-off}" --allow-hardware uart0,counter --heap-bytes 32768
 python3 tests/shell_qemu.py "$TMP/shell.elf"
+check arm64-virt-runtime examples/tree/kernel.vir 'Tree { root: Node { value: 1, children: [Node { value: 7, children: [], func add }, Node { value: 7, children: [], func add }], func add } }\ntrue\nNode { value: 7, children: [Node { value: 1, children: [<cycle>, <cycle>], func add }], func add }\ntrue' 4096
