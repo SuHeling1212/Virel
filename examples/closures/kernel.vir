@@ -1,0 +1,20 @@
+func plus(a,x) { return a+x }
+func make(n) { return bind(plus,n) }
+func up(x) { return x+1 }
+func down(x) { return x-1 }
+func select(flag) {
+    if flag { return up }
+    return down
+}
+f=make(20)
+io.println(f(22))
+io.println(array.map([1,2,3],f))
+ops=[up,down]
+io.println(ops)
+for op in ops { io.println(op(5)) }
+io.println(select(false)(9))
+io.println(array.map([4,8],select(true)))
+action=up
+io.println(action(1))
+action=down
+io.println(action(1))

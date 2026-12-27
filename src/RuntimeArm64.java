@@ -77,7 +77,26 @@ final class RuntimeArm64 {
     final Map<String,Integer> functionIds=new LinkedHashMap<>();
     Ty functionType(String key,Node at){if(!functions.containsKey(key)||functions.get(key).owner!=null)throw error(at,"unknown named function reference "+key);return functionTypes.computeIfAbsent(key,k->new Ty("FUNCTION("+functionName(k)+")",null,null,null,k));}
     String functionName(String key){return key.substring(key.lastIndexOf('$')+1,key.lastIndexOf('/'));}
-    Ty functionValue(Node n){Ty t=functionType(n.value(),n);numberLiteral(functionIds.computeIfAbsent(n.value(),k->functionIds.size()+1));return t;}
+    final IdentityHashMap<Node,Ty> alternatives=new IdentityHashMap<>();
+    void collectReferences(Node n,Map<String,List<Node>> refs){
+        if(n.tag().equals("class")||n.tag().equals("func"))return;
+        if(n.tag().equals("assign")&&n.value().equals("=")&&n.children().getFirst().tag().equals("name")
+                &&n.children().get(1).tag().equals("funcref"))
+            refs.computeIfAbsent(n.children().getFirst().value(),k->new ArrayList<>()).add(n.children().get(1));
+        for(Node c:n.children())collectReferences(c,refs);
+    }
+    void planReferences(Node body){
+        Map<String,List<Node>> refs=new LinkedHashMap<>();
+        collectReferences(body,refs);
+        for(List<Node> choices:refs.values()){
+            if(choices.size()<2)continue;
+            Ty type=functionType(choices.getFirst().value(),choices.getFirst());
+            for(Node n:choices)type=union(type,functionType(n.value(),n),n);
+            for(Node n:choices)alternatives.put(n,type);
+        }
+    }
+    Ty referenceType(Node n){return alternatives.getOrDefault(n,functionType(n.value(),n));}
+    Ty functionValue(Node n){Ty t=referenceType(n);numberLiteral(functionIds.computeIfAbsent(n.value(),k->functionIds.size()+1));return t;}
     final Map<Ty,Ty> arrayTypes=new LinkedHashMap<>(),mapTypes=new LinkedHashMap<>();
     final Map<Ty,String> arrayPrintLabels=new LinkedHashMap<>(),arrayEqLabels=new LinkedHashMap<>(),mapPrintLabels=new LinkedHashMap<>(),mapEqLabels=new LinkedHashMap<>();
     Ty arrayOf(Ty e,Node n){
@@ -92,6 +111,7 @@ final class RuntimeArm64 {
     Ty elementType(Ty seq,Node n){if(seq==Ty.UNKNOWN)return Ty.UNKNOWN;if(seq==Ty.STRING||seq.mapValue!=null)return Ty.STRING;if(seq.element==null)throw error(n,"expected ARRAY or STRING, found "+seq);return seq.element;}
     Ty arrayElement(Ty first,Ty next,Node n){
         if(first==null)return next;if(first==Ty.UNKNOWN||next==Ty.UNKNOWN)return Ty.UNKNOWN;
+        if(first.functionKey!=null&&next.functionKey!=null)return union(first,next,n);
         if(first==Ty.NULL && next.klass!=null)return next;require(next,first,n);return first;
     }
     String equalLabel(Ty t){if(t.mapValue!=null)return mapEqLabels.computeIfAbsent(t,k->fresh("map_eq"));return t.element==null||t.element==Ty.BOOL||t.element.functionKey!=null||capability(t.element)||t.element.klass!=null?"array_equal":arrayEqLabels.computeIfAbsent(t,k->fresh("typed_eq"));}
@@ -112,7 +132,7 @@ final class RuntimeArm64 {
     static final Map<String,Integer> TEXT_BUILTINS=Map.of("string.split",2,"string.join",2,"string.replace",3,"string.trim",1,"string.upper",1,"string.lower",1,"string.encode",1,"string.decode",1);
     boolean needsCaseTables;
     static final Map<String,Integer> ARRAY_BUILTINS=Map.ofEntries(Map.entry("array.append",2),Map.entry("array.insert",3),Map.entry("array.remove",2),Map.entry("array.slice",3),Map.entry("array.concat",2),Map.entry("array.reverse",1),Map.entry("array.contains",2),Map.entry("array.indexOf",2),Map.entry("array.sort",1),Map.entry("array.map",2),Map.entry("array.filter",2));
-    record CallbackKey(Unit unit,boolean filter){}
+    record CallbackKey(Ty fn,Ty element,boolean filter){}
     final Map<CallbackKey,String> callbackLabels=new LinkedHashMap<>();
     boolean callbackBuiltin(String name){return name.equals("array.map")||name.equals("array.filter");}
     Ty callbackResult(String name,Ty source,Ty result,Node n){if(result==Ty.UNKNOWN)return Ty.UNKNOWN;if(name.equals("array.filter")){require(result,Ty.BOOL,n);return source;}requireValue(result,n);return arrayOf(result,n);}
@@ -208,7 +228,7 @@ final class RuntimeArm64 {
     void epilogue(){mov(31,29);addi(31,31,FRAME);ld(29,31,0);ld(30,31,8);addi(31,31,16);emit(0xd65f03c0);}
     Diagnostic error(Node n,String msg){return new Diagnostic(n.at(),msg);}
     boolean subtype(Klass child,Klass parent){for(Klass k=child;k!=null;k=k.base)if(k==parent)return true;return false;}
-    boolean assignable(Ty got,Ty expected){return got==expected||(got==Ty.NULL&&expected.klass!=null)||(got.klass!=null&&expected.klass!=null&&subtype(got.klass,expected.klass));}
+    boolean assignable(Ty got,Ty expected){return got==expected||(got.functionKey!=null&&expected.functionKey!=null&&!captures.containsKey(got)&&!captures.containsKey(expected)&&targets(expected).containsAll(targets(got)))||(got==Ty.NULL&&expected.klass!=null)||(got.klass!=null&&expected.klass!=null&&subtype(got.klass,expected.klass));}
     void require(Ty got,Ty expected,Node n){if(!assignable(got,expected))throw error(n,"expected "+expected+", found "+got);}
     void requireValue(Ty t,Node n){if(t==Ty.VOID||t==Ty.UNKNOWN)throw error(n,"expression does not produce a resolved value");}
     int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=slots.size()*8;slots.put(name,next);return next;}
@@ -667,7 +687,16 @@ final class RuntimeArm64 {
         int count=n.children().size()-1;if(count!=ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
         List<Ty> args=new ArrayList<>();for(int i=1;i<=count;i++){Ty t=expr(n.children().get(i));requireValue(t,n);args.add(t);if((name.equals("array.slice")&&i>=2)||(i==2&&Set.of("array.remove","array.insert").contains(name))){require(t,Ty.INT,n);call("num_index");}push(0);}
         Ty ret;
-        if(callbackBuiltin(name)){Ty source=args.get(0);if(source.element==null)throw error(n,"expected ARRAY for "+name);String key=functionTarget(args.get(1),1,n);Unit u=units.get(new Signature(key,List.of(source.element)));if(u==null)throw error(n,"unresolved callback specialization");ret=callbackResult(name,source,u.result,n);for(int i=count-1;i>=0;i--)pop(i);String label=callbackLabels.computeIfAbsent(new CallbackKey(u,name.equals("array.filter")),k->fresh("array_callback"));call(label);return ret;}
+        if(callbackBuiltin(name)){
+            Ty source=args.get(0),fn=args.get(1);
+            if(source.element==null)throw error(n,"expected array");
+            List<Ty> all=arguments(fn,List.of(source.element),n);
+            Ty result=null;
+            for(String key:targets(fn))result=merge(result,units.get(new Signature(key,all)).result,n,"callback results");
+            ret=callbackResult(name,source,result,n);pop(1);pop(0);
+            call(callbackLabels.computeIfAbsent(new CallbackKey(fn,source.element,name.equals("array.filter")),k->fresh("array_callback")));
+            return ret;
+        }
         ret=arrayCallType(name,args,n);for(int i=count-1;i>=0;i--)pop(i);
         switch(name){
             case "array.append"->{mov(2,1);ld(1,0,0);imm(3,0);call("array_edit");}
@@ -720,10 +749,68 @@ final class RuntimeArm64 {
             case "math.sqrt"->call("math_sqrt");
         }return result;
     }
-    String functionTarget(Ty fn,int count,Node n){
-        if(fn.functionKey==null)throw error(n,"expected function value, found "+fn);
-        if(functions.get(fn.functionKey).params.size()!=count)throw error(n,"wrong argument count for function value "+functionName(fn.functionKey));
-        return fn.functionKey;
+    record Closure(String key,List<Ty> captured){}
+    final Map<Closure,Ty> closureTypes=new HashMap<>();
+    final Map<Ty,List<Ty>> captures=new HashMap<>();
+    Ty bindType(List<Ty> args,Node n){
+        if(args.size()<2)throw error(n,"bind requires a function and captures");
+        if(args.contains(Ty.UNKNOWN))return Ty.UNKNOWN;
+        Ty fn=args.getFirst();
+        if(fn.functionKey==null||fn.functionKey.contains("|")||captures.containsKey(fn))
+            throw error(n,"bind requires a single named function");
+        if(args.size()-1>functions.get(fn.functionKey).params.size())throw error(n,"too many captures");
+        for(Ty t:args)requireValue(t,n);
+        Closure shape=new Closure(fn.functionKey,List.copyOf(args.subList(1,args.size())));
+        return closureTypes.computeIfAbsent(shape,k->{
+            Ty t=new Ty("CLOSURE("+functionName(k.key)+")",null,null,null,k.key);
+            captures.put(t,k.captured);return t;
+        });
+    }
+    List<String> targets(Ty t){return Arrays.asList(t.functionKey.split("[|]"));}
+    Ty union(Ty a,Ty b,Node n){
+        if(a==b)return a;
+        if(captures.containsKey(a)||captures.containsKey(b))throw error(n,"incompatible closure environments");
+        Set<String> keys=new TreeSet<>(targets(a));keys.addAll(targets(b));
+        if(keys.size()>64)throw error(n,"function target limit exceeded");
+        int count=functions.get(keys.iterator().next()).params.size();
+        for(String key:keys)if(functions.get(key).params.size()!=count)throw error(n,"function arities differ");
+        return functionTypes.computeIfAbsent(String.join("|",keys),k->new Ty("FUNCTION SET",null,null,null,k));
+    }
+    List<Ty> arguments(Ty fn,List<Ty> args,Node n){
+        if(fn.functionKey==null)throw error(n,"expected function");
+        List<Ty> all=new ArrayList<>(captures.getOrDefault(fn,List.of()));all.addAll(args);
+        if(all.size()!=functions.get(targets(fn).getFirst()).params.size())throw error(n,"wrong function arity");
+        return all;
+    }
+    // x15 holds the callable token. Emit only statically verified direct call targets.
+    Ty dispatchFunction(Ty fn,List<Ty> args,Node n){
+        String done=fresh("fn_done");Ty result=null;
+        List<String> keys=targets(fn);
+        for(String key:keys){
+            Unit u=units.get(new Signature(key,args));
+            if(u==null||u.result==Ty.UNKNOWN)throw error(n,"unresolved callable");
+            result=merge(result,u.result,n,"callable results");
+            String next=fresh("fn_next");
+            if(keys.size()>1){
+                imm(16,2L*functionIds.computeIfAbsent(key,k->functionIds.size()+1)+1);
+                cmp(15,16);bc(NE,next);
+            }
+            call(u.label);
+            if(keys.size()>1){branch(done);label(next);}
+        }
+        if(keys.size()>1)branch("trap");
+        label(done);return result;
+    }
+    void printFunction(Ty fn){
+        List<String> keys=targets(fn);
+        if(keys.size()==1){text("func "+functionName(keys.getFirst()));return;}
+        String done=fresh("print_fn_done");
+        for(String key:keys){
+            String next=fresh("print_fn_next");
+            imm(16,2L*functionIds.computeIfAbsent(key,k->functionIds.size()+1)+1);
+            cmp(0,16);bc(NE,next);text("func "+functionName(key));branch(done);label(next);
+        }
+        branch("trap");label(done);
     }
     // Arguments have already been evaluated left to right in 16-byte temporary slots.
     // Keep those roots live while copying overflow words to an aligned outgoing area.
@@ -742,13 +829,28 @@ final class RuntimeArm64 {
     }
     void finishCall(int bytes){if(bytes>0)addi(31,31,bytes);}
     Ty invokeValue(Node n){
-        Ty fn=expr(n.children().get(0));int count=n.children().size()-1;String key=functionTarget(fn,count,n);
-        List<Ty> args=new ArrayList<>();for(int i=1;i<=count;i++){Ty t=expr(n.children().get(i));requireValue(t,n);args.add(t);push(0);}
-        Unit u=units.get(new Signature(key,args));if(u==null||u.result==Ty.UNKNOWN)throw error(n,"unresolved function value specialization");
-        int cleanup=prepareCall(count);call(u.label);finishCall(cleanup);return u.result;
+        Ty fn=expr(n.children().getFirst());
+        push(0);
+        List<Ty> prefix=captures.getOrDefault(fn,List.of());
+        for(int i=0;i<prefix.size();i++){ld(9,0,8*(i+1));push(9);}
+        List<Ty> args=new ArrayList<>();
+        for(int i=1;i<n.children().size();i++){
+            Ty t=expr(n.children().get(i));requireValue(t,n);args.add(t);push(0);
+        }
+        List<Ty> all=arguments(fn,args,n);
+        ld(15,31,16*all.size());
+        int cleanup=prepareCall(all.size());
+        Ty result=dispatchFunction(fn,all,n);finishCall(cleanup+16);return result;
     }
     Ty invoke(Node n){
         String name=a.path(n.children().get(0));int count=n.children().size()-1;
+        if(name.equals("bind")){
+            List<Ty> args=new ArrayList<>();
+            for(int i=1;i<=count;i++){args.add(expr(n.children().get(i)));if(i>1)push(0);}
+            Ty result=bindType(args,n);imm(0,count-1);call("alloc_array");
+            for(int i=count-1;i>0;i--){pop(9);st(9,0,i*8);}
+            return result;
+        }
         if(IO_BUILTINS.containsKey(name))return ioCall(n,name);
         if(TEXT_BUILTINS.containsKey(name))return textCall(n,name);
         if(ARRAY_BUILTINS.containsKey(name))return arrayCall(n,name);
@@ -797,6 +899,7 @@ final class RuntimeArm64 {
     }
     Ty merge(Ty l,Ty r,Node n,String what){
         if(l==null||l==Ty.UNKNOWN)return r;if(r==null||r==Ty.UNKNOWN)return l;
+        if(l.functionKey!=null&&r.functionKey!=null)return union(l,r,n);
         if(l==Ty.NULL&&r.klass!=null)return r;if(r==Ty.NULL&&l.klass!=null)return l;
         if(l!=r)throw error(n,"inconsistent "+what+": "+l+" vs "+r);return l;
     }
@@ -817,6 +920,14 @@ final class RuntimeArm64 {
         void tick(Node n){if(--inferenceBudget<0)throw error(n,"type inference budget exceeded");}
         Ty constant(Object v,Node n){if(a.numeric(v))return Ty.INT;if(v instanceof Boolean)return Ty.BOOL;if(v instanceof String)return Ty.STRING;throw error(n,"runtime object not implemented");}
         void put(String k,Ty t,Node n){if(t==Ty.VOID)throw error(n,"cannot bind a void result");Ty old=vars.get(k);vars.put(k,old!=null&&assignable(t,old)?old:merge(old,t,n,"type for "+k));}
+        Ty inferCall(Ty fn,List<Ty> args,Node n){
+            List<Ty> all=arguments(fn,args,n);Ty result=null;
+            for(String key:targets(fn)){
+                Unit u=specialize(key,all,n);u.users.add(owner);
+                result=merge(result,u.result,n,"callable results");
+            }
+            return result;
+        }
         Ty expression(Node n){
             tick(n);return switch(n.tag()){
                 case "number"->Ty.INT;
@@ -826,8 +937,8 @@ final class RuntimeArm64 {
                 case "null"->Ty.NULL;
                 case "typednull"->namedClass(n).type;
                 case "emptyobjects"->arrayOf(namedClass(n).type,n);
-                case "funcref"->functionType(n.value(),n);
-                case "valuecall"->{Ty fn=expression(n.children().get(0));List<Ty> args=new ArrayList<>();for(int i=1;i<n.children().size();i++)args.add(expression(n.children().get(i)));if(fn==Ty.UNKNOWN||args.contains(Ty.UNKNOWN))yield Ty.UNKNOWN;String key=functionTarget(fn,args.size(),n);if(args.contains(Ty.VOID))throw error(n,"void argument to function value");Unit u=specialize(key,args,n);u.users.add(owner);yield u.result;}
+                case "funcref"->referenceType(n);
+                case "valuecall"->{Ty fn=expression(n.children().get(0));List<Ty> args=new ArrayList<>();for(int i=1;i<n.children().size();i++)args.add(expression(n.children().get(i)));if(fn==Ty.UNKNOWN||args.contains(Ty.UNKNOWN))yield Ty.UNKNOWN;if(args.contains(Ty.VOID))throw error(n,"void argument to function value");yield inferCall(fn,args,n);}
                 case "array"->{Ty e=null;for(Node c:n.children())e=arrayElement(e,expression(c),c);yield arrayOf(e==null?Ty.INT:e,n);}
                 case "map"->{Ty v=null;for(Node pair:n.children()){Ty key=expression(pair.children().get(0));if(key!=Ty.UNKNOWN)require(key,Ty.STRING,pair);v=arrayElement(v,expression(pair.children().get(1)),pair);}yield mapOf(v==null?Ty.INT:v,n);}
                 case "index"->{Ty b=expression(n.children().get(0));expression(n.children().get(1));yield indexType(b,n);}
@@ -879,13 +990,14 @@ final class RuntimeArm64 {
             String name=a.path(n.children().get(0));int count=n.children().size()-1;
             List<Ty> args=new ArrayList<>();
             for(int i=1;i<n.children().size();i++)args.add(expression(n.children().get(i)));
+            if(name.equals("bind"))return bindType(args,n);
             if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return name.equals("string.contains")?Ty.BOOL:Set.of("string.length","string.codePointAt","string.indexOf").contains(name)?Ty.INT:Ty.STRING;}
             if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and value");return arrayOf(args.get(1),n);}
             if(MAP_BUILTINS.containsKey(name)){if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return mapCallType(name,args,n);}
             if(IO_BUILTINS.containsKey(name))return ioCallType(name,args,n);
             if(TEXT_BUILTINS.containsKey(name))return textCallType(name,args,n);
             if(ARRAY_BUILTINS.containsKey(name)){
-                if(callbackBuiltin(name)){if(count!=2)throw error(n,"wrong argument count for "+name);Ty source=args.get(0),fn=args.get(1);if(source==Ty.UNKNOWN||fn==Ty.UNKNOWN)return Ty.UNKNOWN;if(source.element==null)throw error(n,"expected ARRAY for "+name);String key=functionTarget(fn,1,n);Unit u=specialize(key,List.of(source.element),n);u.users.add(owner);return callbackResult(name,source,u.result,n);}
+                if(callbackBuiltin(name)){if(count!=2)throw error(n,"wrong argument count for "+name);Ty source=args.get(0),fn=args.get(1);if(source==Ty.UNKNOWN||fn==Ty.UNKNOWN)return Ty.UNKNOWN;if(source.element==null)throw error(n,"expected ARRAY for "+name);return callbackResult(name,source,inferCall(fn,List.of(source.element),n),n);}
                 return arrayCallType(name,args,n);
             }
             if(CORE_BUILTINS.containsKey(name))return coreType(name,args,n);
@@ -923,6 +1035,7 @@ final class RuntimeArm64 {
         if(n.tag().equals("call")){
             String name=a.path(n.children().get(0));int count=n.children().size()-1;
             if(Set.of("io.print","io.println").contains(name)){if(count!=1)throw error(n,"expected one argument");}
+            else if(name.equals("bind")){if(count<2)throw error(n,"bind needs captures");}
             else if(name.equals("hardware.halt")){if(count!=0)throw error(n,"halt takes no arguments");}
             else if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");}
             else if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
@@ -957,7 +1070,7 @@ final class RuntimeArm64 {
         if(t==Ty.INT)call("printnum");else if(t==Ty.ARRAY)call("printarray");else if(t.element!=null||t.mapValue!=null){imm(1,8);imm(2,0);call(arrayPrintLabel(t));}else if(t==Ty.STRING)call("printstring");
         else if(t==Ty.MEMORY)call("print_region");
         else if(t==Ty.UART||t==Ty.REGISTER)call("print_device");
-        else if(t.functionKey!=null)text("func "+functionName(t.functionKey));
+        else if(t.functionKey!=null)printFunction(t);
         else if(t.klass!=null){imm(1,8);imm(2,0);call(t.klass.printLabel);}
         else{String no=fresh("false"),done=fresh("boolend");zeroCmp(0);bc(EQ,no);text("true");branch(done);label(no);text("false");label(done);}
     }
@@ -1594,8 +1707,12 @@ final class RuntimeArm64 {
     void arrayLibraryRuntime(){
         for(var entry:callbackLabels.entrySet()){
             CallbackKey key=entry.getKey();String loop=fresh("callback_loop"),next=fresh("callback_next"),done=fresh("callback_done");
-            label(entry.getValue());saveBig();mov(19,0);ld(20,19,0);mov(0,20);call("alloc_array");mov(21,0);imm(22,0);imm(23,0);
-            label(loop);cmp(22,20);bc(HS,done);imm(3,8);madd(4,22,3,19);ld(0,4,8);call(key.unit.label);
+            label(entry.getValue());saveBig();mov(24,1);mov(19,0);ld(20,19,0);mov(0,20);call("alloc_array");mov(21,0);imm(22,0);imm(23,0);
+            label(loop);cmp(22,20);bc(HS,done);imm(3,8);madd(4,22,3,19);ld(0,4,8);
+            List<Ty> all=arguments(key.fn,List.of(key.element),null);
+            for(int i=1;i<all.size();i++){ld(9,24,8*i);push(9);}
+            push(0);mov(15,24);int cleanup=prepareCall(all.size());
+            dispatchFunction(key.fn,all,null);finishCall(cleanup);
             if(key.filter){zeroCmp(0);bc(EQ,next);imm(3,8);madd(4,22,3,19);ld(0,4,8);}
             imm(3,8);madd(4,23,3,21);st(0,4,8);addi(23,23,1);label(next);addi(22,22,1);branch(loop);
             label(done);st(23,21,0);mov(0,21);restoreBig();
@@ -1821,6 +1938,8 @@ final class RuntimeArm64 {
     private byte[] emitImage(Node program){
         for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(n.tag().equals("const")){if(consts.containsKey(n.value()))throw error(n,"duplicate constant");consts.put(n.value(),a.evaluate(n.children().get(0)));}else if(n.tag().equals("func")){List<Node> ps=n.children().subList(0,n.children().size()-1);if(ps.size()>64)throw error(n,"up to 64 arguments supported");Set<String> names=new HashSet<>();for(Node p:ps)if(!names.add(p.value()))throw error(p,"duplicate parameter");String key=n.value()+"/"+ps.size();if(functions.putIfAbsent(key,new Function(n,List.copyOf(ps),null,false))!=null)throw error(n,"duplicate function "+key);}}
         registerClasses(program);
+        planReferences(program);
+        for(Function f:functions.values())planReferences(f.node.children().getLast());
         for(Function f:functions.values())shapeCheck(f.node.children().get(f.node.children().size()-1));
         infer(program);
         if(mmuEnabled)mmuVectors();
