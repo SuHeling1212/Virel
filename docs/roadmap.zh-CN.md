@@ -126,3 +126,4 @@ QEMU 10.0.13 使用 icount shift=0，读取 CNTVCT_EL0 差值。每级预热一�
 - tests/scale.sh 在 128 个导入模块里调用 1024 个不同函数，O0 与 O3 输出均为 523776。镜像分别 246988 和 46316 字节。每个重载最多 512 种特化签名，总数上限 4096。tests/generics.sh 验证第 513 种特化仍被拒绝。
 - VIREL_CROSS_CC=aarch64-linux-gnu-gcc-14 python3 tests/crosscheck.py 在每个优化等级用 64 组输入检查分支、余数、循环与数值一致性。Python 提供宿主参考答案，Virel 和 GCC 编译的函数在同一个 ARM64 QEMU 镜像内运行。
 - 10000 轮整数递推的 QEMU icount 计时，O0/O1 为 257200，O2/O3 为 222825，GCC 14 -O2 为 8757。含调用及表示转换开销，GCC 使用无符号机器字，Virel 使用通用精确数值。宿主 Python 纳秒与虚拟计数器不可直接比较。没有实板性能结论。
+- OPT1–2 独立局部变量自增丢弃旧值。O2 起对非负紧凑整数与正整数字面量取余，采用 2 的幂掩码或高位乘法加一次校正。tests/exact_mod.sh 对照 Python 整数结果，除法与有理数语义不变。

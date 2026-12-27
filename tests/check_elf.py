@@ -88,6 +88,8 @@ def trace(path):
         elif w&0xffe0fc00==0x9ac02000: write(rd,read(rn)<<(read(rm)&63)) # LSLV X
         elif w&0xffe0fc00==0x9ac02800: write(rd,signed(read(rn))>>(read(rm)&63)) # ASRV X
         elif w&0xffff0fe0==0x9a9f07e0: write(rd,int(not cond((w>>12)&15))) # CSET alias
+        elif w&0xffe0fc00==0x9bc07c00: write(rd,(read(rn)*read(rm))>>64) # UMULH
+        elif w&0xffe00c00==0x9a800000: write(rd,read(rn) if cond((w>>12)&15) else read(rm))
         elif w&0xffe0fc00==0x9b407c00: write(rd,(signed(read(rn))*signed(read(rm)))>>64) # SMULH
         elif w&0xffe08000 in (0x9b000000,0x9b008000): # MADD/MSUB
             product=read(rn)*read(rm);write(rd,read(ra)-product if w&0x8000 else read(ra)+product)

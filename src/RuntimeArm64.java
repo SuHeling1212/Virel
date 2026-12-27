@@ -735,6 +735,9 @@ final class RuntimeArm64 {
         Node rhs=n.children().get(1);
         if(optLevel>=2&&l==Ty.INT&&optStep()){
             Long literal=compactLiteral(rhs);
+            if(op.equals("%")&&literal!=null&&literal>0){
+                ExactMod.tagged(this,literal);return Ty.INT;
+            }
             if(literal!=null||(rhs.tag().equals("name")&&!consts.containsKey(rhs.value())&&types.get(rhs.value())==Ty.INT)){
                 mov(1,0);
                 if(literal!=null)numberLiteral(literal);else load(rhs.value(),rhs);
@@ -1270,7 +1273,10 @@ final class RuntimeArm64 {
     void statement(Node n){switch(n.tag()){
         case "program","block"->{for(Node x:n.children())statement(x);}
         case "assign"->{Node l=n.children().get(0),r=n.children().get(1);if(l.tag().equals("index")){indexAssign(n,l,r);break;}if(l.tag().equals("member")||l.tag().equals("supermember")){fieldAssign(n,l,r);break;}if(!l.tag().equals("name"))throw error(l,"assignment requires a local variable or array element");Ty t;if(n.value().equals("="))t=expr(r);else{Ty old=load(l.value(),l);push(0);Ty next=expr(r);pop(1);t=bop(n.value().substring(0,1),old,next,n);}bind(l.value(),t,l);}
-        case "expression"->{Node x=n.children().get(0);if(x.tag().equals("call"))callStatement(x);else expr(x);}
+        case "expression"->{Node x=n.children().get(0);if(x.tag().equals("call"))callStatement(x);
+            else if(optLevel>=1&&x.tag().equals("postfix")&&x.children().getFirst().tag().equals("name"))
+                unary(new Node("unary",x.value(),x.at(),x.children()));
+            else expr(x);}
         case "if"->{require(expr(n.children().get(0)),Ty.BOOL,n);String no=fresh("else"),end=fresh("ifend");zeroCmp(0);bc(EQ,no);Set<String> before=new LinkedHashSet<>(assigned);statement(n.children().get(1));Set<String> yes=new LinkedHashSet<>(assigned);branch(end);label(no);assigned=new LinkedHashSet<>(before);if(n.children().size()>2)statement(n.children().get(2));assigned.retainAll(yes);label(end);}
         case "while"->{String start=fresh("while"),exit=fresh("exit");Set<String> before=new LinkedHashSet<>(assigned);label(start);loopTest(n.children().get(0),exit);loops.push(new Loop(exit,start,handlerDepth));statement(n.children().get(1));loops.pop();branch(start);label(exit);assigned=before;}
         case "for"->{statement(n.children().get(0));Set<String> before=new LinkedHashSet<>(assigned);String start=fresh("for"),step=fresh("step"),exit=fresh("exit");label(start);loopTest(n.children().get(1),exit);loops.push(new Loop(exit,step,handlerDepth));statement(n.children().get(3));loops.pop();label(step);assigned=new LinkedHashSet<>(before);statement(n.children().get(2));branch(start);label(exit);assigned=before;}
