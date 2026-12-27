@@ -1,0 +1,17 @@
+func temp(n) { q=Memory.allocate(48); q.write(0,8,n); return n }
+a=Memory.allocate(48)
+b=Memory.allocate(48)
+a.write(0,8,18446744073709551615)
+b.write(0,8,123456789)
+hold=[a,b]
+m={"a":a,"b":b}
+i=0
+while i<80 { temp(i); f=array.fill(40,i); i++ }
+io.println(a.read(0,8))
+io.println(b.read(0,8))
+io.println(hold[0]==m["a"])
+io.println(hold[0]==hold[1])
+io.println(hold==[a,b])
+a.destroy()
+io.println(m["a"].exists())
+io.println(b.exists())

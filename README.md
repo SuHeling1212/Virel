@@ -197,3 +197,14 @@ The native implementation stores rational numerator and denominator as hidden ta
 ```
 
 The integer portion of the unified number type now implements `& | ^ ~ << >>` both in constant evaluation and native runtime. Compact operands use machine operations; wide operands use sign-extended two's-complement limbs and normalize back to the hidden signed-magnitude layout. Right shift is arithmetic (rounds toward negative infinity for negative values); left shift extends precision rather than discarding high bits. Shift amounts must be nonnegative integers; rational operands and negative amounts trap. A sufficiently large right shift returns 0 or -1, while an impossible nonzero left shift traps before exceeding heap capacity. Tests include 23 signed bitwise operand pairs, 56 signed shifts, GC pressure and actual QEMU native execution.
+
+## P3j: bounded memory region capabilities
+
+```sh
+./virelc --target arm64-virt-runtime examples/memory/kernel.vir -o build/memory.elf --heap-bytes 4096
+./tests/memory.sh
+```
+
+`Memory.allocate(size[,alignment])` creates a zero-initialized, independent mutable byte region with a hidden backing address. The size is in bytes; default alignment is eight bytes, and explicit alignment must be a power of two from 1 to 4096. Region handles have reference identity and share lifecycle state. `read(offset[,width])` reads an unsigned little-endian value, `write(offset,value)` writes one byte, and `write(offset,width,value)` accepts 1, 2, 4 or 8 byte widths and checks the unsigned range exactly. Access may be unaligned because the implementation accesses bytes; bounds are checked without offset arithmetic overflow. `size()` / `Memory.sizeOf(region)` return byte length; `Memory.pageSize()` reports the target's planned 4 KiB page granule. `destroy()`, `exists()`, and `type()` have the same safe lifecycle semantics as ordinary reference objects. A second allocation receives distinct identity and zeroed storage. Region printing exposes size and method names, never an address. Regions can appear in class fields, functions, arrays and maps.
+
+This is a source-level memory capability within the bounded single-core bare-metal heap, **not a hardware-enforced per-process virtual address space, DMA allocator or page-table implementation**. The conservative collector may retain objects if raw region bytes resemble valid allocation starts, but cannot use these bytes as source-level references. MMIO, device discovery, register capabilities, and virtual-memory mapping follow in subsequent steps.

@@ -16,7 +16,7 @@ def trace(path):
     assert typ==1 and flags==5 and va==pa==entry and filesz==memsz
     assert off%align==va%align and off+filesz<=len(b)
     reg=[0]*31; sp=0; pc=entry; output=bytearray(); mmio={}; stack={}; wait_reads=0
-    nzcv=[False]*4
+    nzcv=[False]*4; first_byte_store=True
     def read(r,stackreg=False): return (sp if stackreg else 0) if r==31 else reg[r]
     def write(r,v,stackreg=False):
         nonlocal sp
@@ -40,6 +40,14 @@ def trace(path):
         if w&0xff800000==0xd2800000: write(rd,((w>>5)&0xffff)<<(16*((w>>21)&3))) # MOVZ
         elif w&0xff800000==0xf2800000: # MOVK
             shift=16*((w>>21)&3);write(rd,(read(rd)&~(0xffff<<shift))|(((w>>5)&0xffff)<<shift))
+        elif w&0xffc00000 in (0x39000000,0x39400000): # STRB/LDRB private heap bytes
+            addr=read(rn,True)+((w>>10)&0xfff);assert 0x42000000<=addr<0x43000000,hex(addr)
+            word=addr&~7;shift=(addr&7)*8
+            if w&0xffc00000==0x39000000:
+                if first_byte_store:
+                    align=int(os.environ.get("VIREL_EXPECT_FIRST_STORE_ALIGNMENT","1"));assert addr%align==0,(hex(addr),align);first_byte_store=False
+                stack[word]=(stack.get(word,0)&~(255<<shift))|((read(rd)&255)<<shift)
+            else: write(rd,(stack.get(word,0)>>shift)&255)
         elif w&0xffc00000==0xb9000000: # STR W MMIO
             addr=read(rn,True)+4*((w>>10)&0xfff);assert 0x09000000<=addr<0x09001000
             v=read(rd)&0xffffffff
@@ -85,6 +93,7 @@ def trace(path):
         elif w==0xd503205f: break # WFE in terminal loop
         else: raise AssertionError(f'unimplemented instruction {w:08x} at {oldpc:016x}')
     else: raise AssertionError('instruction budget exhausted')
+    if "VIREL_EXPECT_FIRST_STORE_ALIGNMENT" in os.environ: assert not first_byte_store
     assert wait_reads>=2*len(output), (wait_reads,len(output))
     return bytes(output)
 

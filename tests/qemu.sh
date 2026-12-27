@@ -94,3 +94,9 @@ check arm64-virt-runtime "$TMP/bitwise-random.vir" "$expected" 32768
 check arm64-virt-runtime examples/numbers/bitwise-pressure.vir '1020847100762815390390123822295304634426\n340282366920938463463374607431768211456\n-18446744073709551617' 4096
 printf '%s\n' 'io.println(~1); io.println(1<<128); io.println((-3)>>1)' > "$TMP/static-bits.vir"
 check arm64-virt "$TMP/static-bits.vir" '-2\n340282366920938463463374607431768211456\n-2'
+check arm64-virt-runtime examples/memory/kernel.vir "$(python3 tests/memory_expected.py)" 4096
+check arm64-virt-runtime examples/memory/pressure.vir '18446744073709551615\n123456789\ntrue\nfalse\ntrue\nfalse\ntrue' 4096
+printf '%s\n' 'm=Memory.allocate(8); io.println(m.read(7,2))' > "$TMP/region-bounds.vir"
+check arm64-virt-runtime "$TMP/region-bounds.vir" 'Virel trap: memory capability bounds, alignment or width violation'
+printf '%s\n' 'm=Memory.allocate(8); b=m; m.destroy(); io.println(b.read(0))' > "$TMP/region-stale.vir"
+check arm64-virt-runtime "$TMP/region-stale.vir" 'Virel trap: destroyed object reference'

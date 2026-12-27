@@ -1,0 +1,1 @@
+print(r'MemoryRegion { size: 32, func read, func write, func size }\n32\n4096\n120\n86\n305419896\n18446744073709551615\n255\ntrue\nfalse\nMemoryRegion\nfalse\n0\n65535\nHolder { mem: MemoryRegion { size: 16, func read, func write, func size } }')

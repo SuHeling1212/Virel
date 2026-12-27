@@ -245,7 +245,7 @@ public final class Virelc {
         }
         static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, GE=10, LT=11, GT=12, LE=13;
         static final class Ty {
-            static final Ty INT=new Ty("INT",null),BOOL=new Ty("BOOL",null),ARRAY=new Ty("ARRAY",null,INT),STRING=new Ty("STRING",null),VOID=new Ty("VOID",null),UNKNOWN=new Ty("UNKNOWN",null);
+            static final Ty INT=new Ty("INT",null),BOOL=new Ty("BOOL",null),ARRAY=new Ty("ARRAY",null,INT),STRING=new Ty("STRING",null),MEMORY=new Ty("MemoryRegion",null),VOID=new Ty("VOID",null),UNKNOWN=new Ty("UNKNOWN",null);
             final String label;final Klass klass;final Ty element,mapValue;
             Ty(String l,Klass k){this(l,k,null);}
             Ty(String l,Klass k,Ty e){this(l,k,e,null);}
@@ -268,7 +268,7 @@ public final class Virelc {
             if(first==null)return next;if(first==Ty.UNKNOWN||next==Ty.UNKNOWN)return Ty.UNKNOWN;
             require(next,first,n);return first;
         }
-        String equalLabel(Ty t){if(t.mapValue!=null)return mapEqLabels.computeIfAbsent(t,k->fresh("map_eq"));return t.element==null||t.element==Ty.BOOL||t.element.klass!=null?"array_equal":arrayEqLabels.computeIfAbsent(t,k->fresh("typed_eq"));}
+        String equalLabel(Ty t){if(t.mapValue!=null)return mapEqLabels.computeIfAbsent(t,k->fresh("map_eq"));return t.element==null||t.element==Ty.BOOL||t.element==Ty.MEMORY||t.element.klass!=null?"array_equal":arrayEqLabels.computeIfAbsent(t,k->fresh("typed_eq"));}
         String arrayPrintLabel(Ty t){if(t.mapValue!=null)return mapPrintLabels.computeIfAbsent(t,k->fresh("map_print"));return t==Ty.ARRAY?"print_object_array":arrayPrintLabels.computeIfAbsent(t,k->fresh("typed_print"));}
         record Field(String name,Node initial,Ty type,int offset,boolean exported,Klass owner){}
         record Method(String name,String key,Function function,boolean exported){}
@@ -281,6 +281,7 @@ public final class Virelc {
         final Map<String,Klass> classes=new LinkedHashMap<>();Klass currentClass;
         static final Map<String,Integer> STRING_BUILTINS=Map.of("string",1,"string.length",1,"string.codePointAt",2,"string.fromCodePoint",1,"string.slice",3,"string.indexOf",2,"string.contains",2);
         static final Map<String,Integer> MAP_BUILTINS=Map.of("map.get",2,"map.put",3,"map.remove",2,"map.contains",2,"map.keys",1,"map.values",1,"map.merge",2,"map.empty",1);
+        static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize");
         record Fix(int index,String label,int bits){}
         record Function(Node node,List<Node> params,Klass owner,boolean constructor){}
         record Signature(String name,List<Ty> args){Signature{args=List.copyOf(args);}}
@@ -414,7 +415,7 @@ public final class Virelc {
             for(int i=0;i<cases.size();i++){label(cases.get(i));stringLiteral(candidates.get(i).name,n);branch(done);}label(done);
         }
         Ty invokeMethod(Node n){
-            int count=n.children.size()-1;Klass k=klass(expr(n.children.get(0)),n);
+            int count=n.children.size()-1;Ty receiver=expr(n.children.get(0));if(receiver==Ty.MEMORY)return capMethod(n,receiver);Klass k=klass(receiver,n);
             if(Set.of("destroy","exists","type").contains(n.value)){
                 if(count!=0)throw error(n,"object lifecycle method takes no arguments");
                 switch(n.value){
@@ -454,7 +455,53 @@ public final class Virelc {
             for(int i=count;i>=0;i--)pop(i);alive(0);
             if(m==null)return Ty.VOID;Unit u=methodUnit(m,args,n);call(u.label);return u.result;
         }
+        void capArity(Node n,String name,int count){
+            boolean ok=switch(name){case "Memory.allocate"->count==1||count==2;case "Memory.sizeOf"->count==1;case "Memory.pageSize"->count==0;default->false;};
+            if(!ok)throw error(n,"wrong argument count for "+name);
+        }
+        void checkKnown(Ty got,Ty expected,Node n){if(got!=Ty.UNKNOWN)require(got,expected,n);}
+        Ty capCallType(Node n,String name,List<Ty> args){
+            capArity(n,name,args.size());
+            if(name.equals("Memory.allocate")){for(Ty t:args)checkKnown(t,Ty.INT,n);return Ty.MEMORY;}
+            if(name.equals("Memory.sizeOf"))checkKnown(args.get(0),Ty.MEMORY,n);
+            return Ty.INT;
+        }
+        Ty capCall(Node n,String name){
+            int count=n.children.size()-1;capArity(n,name,count);List<Ty> args=new ArrayList<>();
+            for(int i=1;i<n.children.size();i++){Ty t=expr(n.children.get(i));requireValue(t,n);args.add(t);push(0);}
+            Ty result=capCallType(n,name,args);for(int i=count-1;i>=0;i--)pop(i);
+            switch(name){
+                case "Memory.allocate"->{if(count==1)imm(1,17);call("region_alloc");}
+                case "Memory.sizeOf"->call("region_size");
+                case "Memory.pageSize"->numberLiteral(4096);
+            }return result;
+        }
+        Ty capMethodType(Node n,Ty recv,List<Ty> args){
+            int count=args.size();Ty ret=switch(n.value){
+                case "destroy"->Ty.VOID;case "exists"->Ty.BOOL;case "type"->Ty.STRING;case "size","read"->Ty.INT;case "write"->Ty.VOID;
+                default->throw error(n,"unknown memory region method "+n.value);
+            };
+            boolean ok=switch(n.value){case "read"->count==1||count==2;case "write"->count==2||count==3;default->count==0;};
+            if(!ok)throw error(n,"wrong argument count for memory region "+n.value);
+            for(Ty t:args)checkKnown(t,Ty.INT,n);return ret;
+        }
+        Ty capMethod(Node n,Ty recv){
+            int count=n.children.size()-1;
+            if(Set.of("destroy","exists","type").contains(n.value)){
+                Ty result=capMethodType(n,recv,List.of());if(count!=0)throw error(n,"lifecycle method takes no arguments");
+                switch(n.value){case "destroy"->st(31,0,0);case "exists"->{ld(0,0,0);zeroCmp(0);cset(0,NE);}case "type"->stringLiteral("MemoryRegion",n);}return result;
+            }
+            alive(0);push(0);List<Ty> args=new ArrayList<>();
+            for(int i=1;i<n.children.size();i++){Ty t=expr(n.children.get(i));requireValue(t,n);args.add(t);push(0);}
+            Ty result=capMethodType(n,recv,args);for(int i=count;i>=0;i--)pop(i);
+            switch(n.value){
+                case "size"->call("region_size");
+                case "read"->{if(count==1)imm(2,3);call("region_read");}
+                case "write"->{if(count==2){mov(3,2);imm(2,3);}call("region_write");}
+            }return result;
+        }
         Ty defaultFieldType(Node n){
+            if(n.tag.equals("call")&&a.path(n.children.get(0)).equals("Memory.allocate"))return Ty.MEMORY;
             if(n.tag.equals("new"))return namedClass(n).type;
             if(n.tag.equals("array")){Ty e=null;for(Node c:n.children)e=arrayElement(e,defaultFieldType(c),c);return arrayOf(e==null?Ty.INT:e,n);}
             if(n.tag.equals("map")){Ty v=null;for(Node pair:n.children){require(defaultFieldType(pair.children.get(0)),Ty.STRING,pair);v=arrayElement(v,defaultFieldType(pair.children.get(1)),pair);}return mapOf(v==null?Ty.INT:v,n);}
@@ -521,6 +568,9 @@ public final class Virelc {
             for(Klass d:deps)checkDefaultCycles(d,active,done);active.remove(k);done.add(k);
         }
         Node foldField(Node n){
+            if(n.tag.equals("call")&&a.path(n.children.get(0)).equals("Memory.allocate")){
+                List<Node> children=new ArrayList<>();children.add(n.children.get(0));for(int i=1;i<n.children.size();i++)children.add(foldField(n.children.get(i)));return new Node("call","",n.at,children);
+            }
             if(n.tag.equals("new"))return new Node("new",n.value,n.at,n.children.stream().map(this::foldField).toList());
             if(Set.of("array","map","entry").contains(n.tag))return new Node(n.tag,"",n.at,n.children.stream().map(this::foldField).toList());
             Object v=a.evaluate(n);return new Node(v instanceof String?"string":v instanceof Boolean?"boolean":"number",v.toString(),n.at,List.of());
@@ -631,6 +681,7 @@ public final class Virelc {
         }
         Ty invoke(Node n){
             String name=a.path(n.children.get(0));int count=n.children.size()-1;
+            if(CAP_BUILTINS.contains(name))return capCall(n,name);
             if(STRING_BUILTINS.containsKey(name)){
                 if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
                 if(name.equals("string")){Ty t=expr(n.children.get(1));toStringValue(t,n);return Ty.STRING;}
@@ -729,7 +780,7 @@ public final class Virelc {
             Ty methodType(Node n){
                 Ty recv=expression(n.children.get(0));List<Ty> args=new ArrayList<>();args.add(recv);
                 for(int i=1;i<n.children.size();i++)args.add(expression(n.children.get(i)));
-                if(recv==Ty.UNKNOWN)return Ty.UNKNOWN;Klass k=klass(recv,n);int count=args.size()-1;
+                if(recv==Ty.UNKNOWN)return Ty.UNKNOWN;if(recv==Ty.MEMORY)return capMethodType(n,recv,args.subList(1,args.size()));Klass k=klass(recv,n);int count=args.size()-1;
                 if(Set.of("destroy","exists","type").contains(n.value)){
                     if(count!=0)throw error(n,"object lifecycle method takes no arguments");
                     return switch(n.value){case "destroy"->Ty.VOID;case "exists"->Ty.BOOL;default->Ty.STRING;};
@@ -753,6 +804,7 @@ public final class Virelc {
                 if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return name.equals("string.contains")?Ty.BOOL:Set.of("string.length","string.codePointAt","string.indexOf").contains(name)?Ty.INT:Ty.STRING;}
                 if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and value");return arrayOf(args.get(1),n);}
                 if(MAP_BUILTINS.containsKey(name)){if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return mapCallType(name,args,n);}
+                if(CAP_BUILTINS.contains(name))return capCallType(n,name,args);
                 String key=name+"/"+count;
                 if(!functions.containsKey(key))throw error(n,"unresolved runtime function: "+key);
                 if(args.contains(Ty.VOID))throw error(n,"void result cannot be a function argument");
@@ -788,6 +840,7 @@ public final class Virelc {
                 else if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");}
                 else if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
                 else if(MAP_BUILTINS.containsKey(name)){if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
+                else if(CAP_BUILTINS.contains(name))capArity(n,name,count);
                 else if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
                 for(int i=1;i<n.children.size();i++)shapeCheck(n.children.get(i));return;
             }
@@ -810,6 +863,7 @@ public final class Virelc {
         void printValue(Ty t,Node n){
             requireValue(t,n);
             if(t==Ty.INT)call("printnum");else if(t==Ty.ARRAY)call("printarray");else if(t.element!=null||t.mapValue!=null){imm(1,8);imm(2,0);call(arrayPrintLabel(t));}else if(t==Ty.STRING)call("printstring");
+            else if(t==Ty.MEMORY)call("print_region");
             else if(t.klass!=null){imm(1,8);imm(2,0);call(t.klass.printLabel);}
             else{String no=fresh("false"),done=fresh("boolend");zeroCmp(0);bc(EQ,no);text("true");branch(done);label(no);text("false");label(done);}
         }
@@ -1332,11 +1386,41 @@ public final class Virelc {
             label("num_shift_right_far");imm(0,1);zeroCmp(22);bc(GE,"num_shift_return");imm(0,-1);branch("num_shift_return");
             label("num_shift_normalize");mov(0,26);call("num_normalize");label("num_shift_return");restoreBig();
         }
+        void loadByte(int d,int n){emit(0x39400000|(n<<5)|d);}
+        void storeByte(int d,int n){emit(0x39000000|(n<<5)|d);}
+        void memoryRuntime(){
+            // Capability operations accept numbers, never integer-to-pointer conversions.
+            label("cap_index");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"region_trap");asr1(0,0);emit(0xd65f03c0);
+            label("cap_u64");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"cap_u64_box");asr1(0,0);zeroCmp(0);bc(MI,"region_trap");emit(0xd65f03c0);
+            label("cap_u64_box");ld(1,0,0);imm(2,1);cmp(1,2);bc(NE,"region_trap");ld(1,0,8);imm(2,2);cmp(1,2);bc(NE,"region_trap");ld(1,0,16);ld(2,0,24);imm(3,1L<<32);madd(0,2,3,1);emit(0xd65f03c0);
+            label("cap_uencode");zeroCmp(0);bc(GE,"num_encode");push(30);push(19);mov(19,0);imm(0,3);call("alloc_array");imm(1,1);st(1,0,0);imm(1,2);st(1,0,8);imm(1,0xffffffffL);andReg(2,19,1);st(2,0,16);imm(1,1L<<32);udiv(2,19,1);st(2,0,24);pop(19);pop(30);emit(0xd65f03c0);
+
+            // Region layout [alive, byte size, aligned data offset, zeroed backing bytes].
+            label("region_alloc");saveBig();mov(19,0);mov(20,1);mov(0,19);call("cap_index");mov(19,0);mov(0,20);call("cap_index");mov(20,0);
+            imm(3,heapEnd-HEAP_START);cmp(19,3);bc(HI,"region_trap");imm(3,4096);cmp(20,3);bc(HI,"region_trap");zeroCmp(20);bc(EQ,"region_trap");subi(3,20,1);andReg(3,3,20);zeroCmp(3);bc(NE,"region_trap");
+            add(0,19,20);addi(0,0,30);imm(3,8);udiv(0,0,3);subi(0,0,1);call("alloc_array");
+            imm(3,1);st(3,0,0);st(19,0,8);add(3,0,20);addi(3,3,23);udiv(3,3,20);madd(3,3,20,31);sub(3,3,0);st(3,0,16);restoreBig();
+            label("region_size");alive(0);ld(0,0,8);branch("num_encode");
+
+            // x19 region, x20 byte offset, x21 width in bytes. Check without
+            // offset+width overflow before obtaining a private address.
+            label("region_bounds");alive(19);imm(3,1);cmp(21,3);bc(EQ,"region_width_ok");imm(3,2);cmp(21,3);bc(EQ,"region_width_ok");imm(3,4);cmp(21,3);bc(EQ,"region_width_ok");imm(3,8);cmp(21,3);bc(NE,"region_trap");
+            label("region_width_ok");ld(3,19,8);cmp(21,3);bc(HI,"region_trap");sub(3,3,21);cmp(20,3);bc(HI,"region_trap");ld(3,19,16);add(0,19,3);add(0,0,20);emit(0xd65f03c0);
+            label("region_read");saveBig();mov(19,0);mov(20,1);mov(21,2);mov(0,20);call("cap_index");mov(20,0);mov(0,21);call("cap_index");mov(21,0);call("region_bounds");
+            mov(23,0);imm(22,0);imm(24,0);label("region_read_loop");zeroCmp(21);bc(EQ,"region_read_done");loadByte(3,23);lslv(3,3,24);orReg(22,22,3);addi(24,24,8);addi(23,23,1);subi(21,21,1);branch("region_read_loop");
+            label("region_read_done");mov(0,22);call("cap_uencode");restoreBig();
+            label("region_write");saveBig();mov(19,0);mov(20,1);mov(21,2);mov(22,3);mov(0,20);call("cap_index");mov(20,0);mov(0,21);call("cap_index");mov(21,0);mov(0,22);call("cap_u64");mov(22,0);call("region_bounds");mov(23,0);
+            imm(3,8);cmp(21,3);bc(EQ,"region_write_loop");imm(4,8);madd(4,21,4,31);imm(5,1);lslv(5,5,4);cmp(22,5);bc(HS,"region_trap");
+            label("region_write_loop");zeroCmp(21);bc(EQ,"region_write_done");imm(3,255);andReg(4,22,3);storeByte(4,23);imm(3,256);udiv(22,22,3);addi(23,23,1);subi(21,21,1);branch("region_write_loop");
+            label("region_write_done");imm(0,0);restoreBig();
+            label("print_region");alive(0);push(30);push(19);mov(19,0);text("MemoryRegion { size: ");ld(0,19,8);call("num_encode");call("printnum");text(", func read, func write, func size }");pop(19);pop(30);emit(0xd65f03c0);
+            label("region_trap");text("Virel trap: memory capability bounds, alignment or width violation\r\n");branch("halt");
+        }
         void runtime(){
             label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
             // Signed decimal formatting, unsigned absolute magnitude; handles Long.MIN_VALUE.
             label("printnum");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"print_big_num");emit(0x9341fc00);label("print_raw");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
-            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();
+            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();
             label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
         }
         byte[] image(Node program){
@@ -1401,7 +1485,7 @@ public final class Virelc {
                 for(Node x:n.children.get(0).children)collect(m,x,inner,exported);
             }else if(n.tag.equals("func")||n.tag.equals("const")||n.tag.equals("class")){
                 String q=qualify(scope,n.value), key=q+(n.tag.equals("func")?"/"+(n.children.size()-1):"");
-                if(Set.of("io.print","io.println","hardware.halt","array.fill").contains(q)||RuntimeArm64.STRING_BUILTINS.containsKey(q)||RuntimeArm64.MAP_BUILTINS.containsKey(q))throw fail(n,"reserved built-in name: "+q);
+                if(Set.of("io.print","io.println","hardware.halt","array.fill").contains(q)||RuntimeArm64.STRING_BUILTINS.containsKey(q)||RuntimeArm64.MAP_BUILTINS.containsKey(q)||RuntimeArm64.CAP_BUILTINS.contains(q))throw fail(n,"reserved built-in name: "+q);
                 Symbol sym=new Symbol(key,m.prefix+q,scope,exported,n);
                 if(m.own.putIfAbsent(key,sym)!=null||m.imported.containsKey(key))throw fail(n,"duplicate or imported definition: "+key);
                 definitions.add(new Definition(sym,m));
