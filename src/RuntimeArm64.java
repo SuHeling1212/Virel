@@ -146,7 +146,7 @@ final class RuntimeArm64 {
     static final Map<String,Integer> CORE_BUILTINS=Map.ofEntries(
         Map.entry("number",1),Map.entry("boolean",1),Map.entry("type",1),Map.entry("is",2),Map.entry("assert",1),
         Map.entry("math.abs",1),Map.entry("math.min",2),Map.entry("math.max",2),Map.entry("math.floor",1),Map.entry("math.ceil",1),Map.entry("math.round",1),Map.entry("math.pow",2),Map.entry("math.gcd",2),Map.entry("math.lcm",2),Map.entry("math.sum",1),Map.entry("math.sqrt",1));
-    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.arm","Timer.interrupts","CPU.level","CPU.id");
+    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.arm","Timer.interrupts","CPU.level","CPU.id");
     static boolean capability(Ty t){return t==Ty.MEMORY||t==Ty.UART||t==Ty.REGISTER;}
     record Fix(int index,String label,int bits){}
     record Function(Node node,List<Node> params,Klass owner,boolean constructor){}
@@ -385,7 +385,7 @@ final class RuntimeArm64 {
     void capArity(Node n,String name,int count){
         if((name.startsWith("Timer.")||name.startsWith("CPU."))&&(!timer()||!mmuEnabled))
             throw error(n,"requires --allow-hardware timer and --mmu on");
-        boolean ok=switch(name){case "Timer.arm"->count==1;case "Timer.interrupts","CPU.level","CPU.id"->count==0;case "Memory.allocate"->count==1||count==2;case "Memory.sizeOf","device.get","hardware.register"->count==1;case "Memory.pageSize"->count==0;default->false;};
+        boolean ok=switch(name){case "Timer.wait","Timer.arm"->count==1;case "Timer.interrupts","CPU.level","CPU.id"->count==0;case "Memory.allocate"->count==1||count==2;case "Memory.sizeOf","device.get","hardware.register"->count==1;case "Memory.pageSize"->count==0;default->false;};
         if(!ok)throw error(n,"wrong argument count for "+name);
     }
     void checkKnown(Ty got,Ty expected,Node n){if(got!=Ty.UNKNOWN)require(got,expected,n);}
@@ -405,7 +405,7 @@ final class RuntimeArm64 {
         capArity(n,name,args.size());
         if(name.equals("device.get")||name.equals("hardware.register")){deviceId(n,name);return name.equals("device.get")?Ty.UART:Ty.REGISTER;}
         if(name.equals("Memory.allocate")){for(Ty t:args)checkKnown(t,Ty.INT,n);return Ty.MEMORY;}
-        if(name.equals("Timer.arm")){checkKnown(args.getFirst(),Ty.INT,n);return Ty.VOID;}
+        if(name.equals("Timer.arm")||name.equals("Timer.wait")){checkKnown(args.getFirst(),Ty.INT,n);return Ty.VOID;}
         if(name.equals("Memory.sizeOf"))checkKnown(args.get(0),Ty.MEMORY,n);
         return Ty.INT;
     }
@@ -417,6 +417,7 @@ final class RuntimeArm64 {
             case "Memory.allocate"->{if(count==1)imm(1,17);call("region_alloc");}
             case "Memory.sizeOf"->call("region_size");
             case "Memory.pageSize"->numberLiteral(4096);
+            case "Timer.wait"->call("irq_wait");
             case "Timer.arm"->call("irq_arm");
             case "Timer.interrupts"->{imm(1,TimerIRQ.COUNT);ld(0,1,0);call("cap_uencode");}
             case "CPU.level"->{emit(0xd5384240);imm(1,4);udiv(0,0,1);call("num_encode");}

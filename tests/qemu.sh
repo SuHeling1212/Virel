@@ -160,7 +160,7 @@ check arm64-virt-runtime examples/flow/kernel.vir '[42, 6]\n[42, 2]' 4096 3
 check arm64-virt-runtime examples/escape/kernel.vir '42\nPoint { x: 7, y: 0 }' 4096 3
 if [ "${VIREL_QEMU_MMU:-off}" = on ]; then
     ./virelc --target arm64-virt-runtime examples/irq/kernel.vir -o "$TMP/irq.elf" --mmu on --allow-hardware timer --opt-level 3
-    VIREL_QEMU_MACHINE=virt,gic-version=3 run_image "$TMP/irq.elf" '1\n0\n0\n3'
+    VIREL_QEMU_MACHINE=virt,gic-version=3 run_image "$TMP/irq.elf" '1\n0\n0\n3\n5'
     echo 'Timer.arm(0)' > "$TMP/timer.vir"
     ./virelc --target arm64-virt-runtime "$TMP/timer.vir" -o "$TMP/irq.elf" --mmu on --allow-hardware timer
     VIREL_QEMU_MACHINE=virt,gic-version=3 run_image "$TMP/irq.elf" 'Virel trap: timer interval out of range'

@@ -28,13 +28,25 @@ final class TimerIRQ {
         a.imm(0,0);a.emit(0xd518cc80);a.emit(0xd51be320);
         a.imm(0,1);a.emit(0xd518cce0);a.emit(0xd5033fdf);a.emit(0xd65f03c0);
 
-        a.label("irq_arm");
+        // Snapshot after masking. A pending timer must wake WFI even with I set.
+        a.label("irq_wait");
+        a.push(30);a.call("irq_program");
+        a.imm(1,COUNT);a.ld(2,1,0);
+        a.label("irq_check");
+        a.emit(0xd50342df);a.ld(0,1,0);a.cmp(0,2);
+        a.bc(RuntimeArm64.NE,"irq_done");
+        a.emit(0xd5033f9f);a.emit(0xd503207f); // DSB SY, WFI
+        a.emit(0xd50342ff);a.emit(0xd5033fdf);a.branch("irq_check");
+        a.label("irq_done");a.emit(0xd50342ff);a.pop(30);a.emit(0xd65f03c0);
+        a.label("irq_arm");a.push(30);a.call("irq_program");a.pop(30);
+        a.emit(0xd50342ff);a.emit(0xd65f03c0);
+        a.label("irq_program");
         a.push(30);a.call("cap_u64");a.pop(30);
         a.zeroCmp(0);a.bc(RuntimeArm64.EQ,"irq_range");
         a.imm(1,0x7fffffff);a.cmp(0,1);a.bc(RuntimeArm64.HI,"irq_range");
-        a.emit(0xd50342df);a.emit(0xd51be300); // mask IRQ, write CNTV_TVAL
+        a.emit(0xd50342df);a.emit(0xd51be33f);a.emit(0xd5033fdf);a.emit(0xd51be300); // mask IRQ, write CNTV_TVAL
         a.imm(0,1);a.emit(0xd51be320);a.emit(0xd5033fdf);
-        a.emit(0xd50342ff);a.emit(0xd65f03c0);
+        a.emit(0xd65f03c0);
         a.label("irq_range");a.text("Virel trap: timer interval out of range\r\n");a.branch("halt");
 
         // Save every scratch register used. ELR and SPSR are restored by ERET.

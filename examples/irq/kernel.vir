@@ -8,3 +8,6 @@ while n<3 {
     n++
 }
 io.println(Timer.interrupts())
+Timer.wait(1)
+Timer.wait(62500)
+io.println(Timer.interrupts())
