@@ -1,0 +1,13 @@
+func near(x,y) { return math.abs(x-y)<0.000000001 }
+io.println(near(math.exp(1),math.e))
+io.println(near(math.ln(math.e),1))
+io.println(near(math.log(100),2))
+io.println(near(math.log(8,2),3))
+io.println(near(math.sin(math.pi/6),1/2))
+io.println(near(math.cos(math.pi),-1))
+io.println(near(math.tan(math.pi/4),1))
+io.println(near(math.atan(-1),-math.pi/4))
+io.println(near(math.asin(1/2),math.pi/6))
+io.println(near(math.acos(0),math.pi/2))
+io.println(math.sqrt(2,10))
+try { math.ln(0) } catch e { io.println(e) }

@@ -178,3 +178,6 @@ check arm64-virt-runtime examples/exceptions/kernel.vir 'ok\ncaught 故障\ninne
 echo 'try { throw "first" } catch e { throw e+"!" }' >"$TMP/rethrow.vir"
 check arm64-virt-runtime "$TMP/rethrow.vir" 'Virel uncaught: first!'
 check arm64-virt-runtime examples/closures/kernel.vir '42\n[21, 22, 23]\n[func up, func down]\n6\n4\n8\n[5, 9]\n2\n0' 4096
+check arm64-virt-runtime examples/transcendental/kernel.vir 'true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n14142135623/10000000000\nln domain' 1048576
+math_expected=$(python3 tests/math_oracle.py "$TMP/math.vir")
+check arm64-virt-runtime "$TMP/math.vir" "$math_expected" 1048576

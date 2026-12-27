@@ -79,6 +79,7 @@ final class Modules {
         if(n.tag().equals("foreach")||n.tag().equals("try"))out.add(n.value());
         for(Node c:n.children())variables(c,out);
     }
+    Module math;
     Symbol lookup(Module m,String scope,String key,Node at){
         String s=scope;
         while(true){
@@ -88,7 +89,7 @@ final class Modules {
                 return x;
             }
             x=m.imported.get(q);if(x!=null)return x;
-            if(s.isEmpty())return null;int dot=s.lastIndexOf('.');s=dot<0?"":s.substring(0,dot);
+            if(s.isEmpty())return math!=null&&MathLibrary.names.contains(key)?math.own.get(key):null;int dot=s.lastIndexOf('.');s=dot<0?"":s.substring(0,dot);
         }
     }
     boolean dynamicReceiver(Node n,Set<String> locals){
@@ -194,8 +195,19 @@ final class Modules {
             }
         }
     }
+    boolean usesMath(Node n){
+        if(n.tag().equals("member")&&n.children().getFirst().tag().equals("name")
+                &&n.children().getFirst().value().equals("math"))
+            for(String key:MathLibrary.names)if(key.equals("math."+n.value())||key.startsWith("math."+n.value()+"/"))return true;
+        for(Node child:n.children())if(usesMath(child))return true;
+        return false;
+    }
     Node link(Path entry)throws IOException{
         Module m=load(entry.toAbsolutePath().normalize(),null);List<Node> all=new ArrayList<>();
+        if(loaded.values().stream().anyMatch(file->usesMath(file.ast))){
+            math=new Module(root,-1,parseSource("<math>",MathLibrary.source));
+            for(Node n:math.ast.children())collect(math,n,"",true);
+        }
         for(Definition d:definitions)all.add(definition(d));
         initialize(m,all,new HashSet<>());return node(m.ast,"",all);
     }
