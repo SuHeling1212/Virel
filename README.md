@@ -219,3 +219,14 @@ This is a source-level memory capability within the bounded single-core bare-met
 Explicit compile-time permission is required to acquire an allowlisted device or system register. `device.get("uart0")` provides a PL011 object on QEMU virt: `read(24)` reads the 32-bit flag register and `write(0, byte)` uses the transmit FIFO, checking the value and polling until space is available. Other offsets and out-of-range values trap. `hardware.register("CNTVCT_EL0")` and `hardware.register("CNTFRQ_EL0")` supply read-only numeric register objects under the `counter` permission. The counter read uses ISB; each MMIO operation is ordered with DMB SY. Acquisition accepts literal names only. The same active device/register returns the same identity, including across functions and GC. Destroying the object unregisters its identity without resetting the hardware; reacquisition creates a fresh object. Repeated destruction of a stale alias cannot unregister its successor.
 
 This board-specific, single-core model is a starting point for drivers. It does not yet grant per-process device rights, map arbitrary MMIO, configure interrupts or implement hardware-enforced page permissions. Standard console I/O is still supplied by the native runtime independently of this opt-in driver interface.
+
+## P4a: budgeted expression-tree rules and constant DAG
+
+```sh
+./virelc --target arm64-virt-runtime examples/optimization/kernel.vir -o build/opt.elf --opt-level 2 --opt-budget 100000
+./tests/optimization.sh
+```
+
+Optional optimization is controlled by `--opt-level 0..3` and a deterministic work budget `--opt-budget 0..1000000` (default 100000). O0 disables this optional pass, O1 enables a local operator/literal-slot rule index, and O2 adds bounded structural interning of compact integer literal trees. O3 currently uses the O2 implementation, pending deeper analysis. Rules cover numeric identity operations and squaring, with the already-evaluated left operand used once; string concatenation, calls and field access retain their original evaluation behavior. The constant DAG uses exact structural keys (operator and canonical child IDs), not hash equality alone. Only compact integer literals and +, -, * with compact intermediate results participate, avoiding expensive unbounded constant arithmetic. A depth limit and deterministic work budget fall back to ordinary native code; all necessary checks still apply. The compiler reports rule hits, constant folds, DAG reuse and remaining budget.
+
+This pass does not yet perform general taint/impact analysis, alias-based common subexpression elimination, cross-function optimization, a persistent incrementality cache or an E-graph. Existing mandatory static evaluation remains part of the baseline even at O0. Optimization may change temporary allocation pressure and execution time.

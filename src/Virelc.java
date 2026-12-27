@@ -239,10 +239,51 @@ public final class Virelc {
         static final long BITMAP_START=0x43000000L, MARK_START=0x44000000L, MARK_END=0x44800000L;
         final long heapEnd,bitmapEnd;
         final Set<String> hardware;
+        final int optLevel;
+        long optBudget;
+        int ruleHits,foldHits,dagHits;
+        record RuleKey(String operator,long rhs){}
+        enum Rewrite { IDENTITY,SQUARE }
+        // Rule index matches the operator and literal slot, independently of source location.
+        static final Map<RuleKey,Rewrite> RULES=Map.of(
+            new RuleKey("+",0),Rewrite.IDENTITY,new RuleKey("-",0),Rewrite.IDENTITY,
+            new RuleKey("*",1),Rewrite.IDENTITY,new RuleKey("/",1),Rewrite.IDENTITY,
+            new RuleKey("**",1),Rewrite.IDENTITY,new RuleKey("**",2),Rewrite.SQUARE);
+        record FoldKey(String op,long value,int left,int right){}
+        record Fold(int id,long value){}
+        final Map<FoldKey,Fold> foldDag=new HashMap<>();
+        final IdentityHashMap<Node,Optional<Fold>> folds=new IdentityHashMap<>();
+        boolean optStep(){if(optBudget==0)return false;optBudget--;return true;}
+        Long compactLiteral(Node n){
+            if(!n.tag.equals("number")||n.value.length()>24)return null;
+            // Avoid even attempting expensive exponent/decimal parsing in optional analysis.
+            String v=n.value;
+            try{BigInteger b;if(v.startsWith("0x")||v.startsWith("0X"))b=new BigInteger(v.substring(2),16);else if(v.chars().allMatch(c->c>='0'&&c<='9'))b=new BigInteger(v);else return null;if(b.bitLength()<=62)return b.longValue();}catch(NumberFormatException ignored){}
+            return null;
+        }
+        Fold intern(FoldKey key,long value){
+            Fold old=foldDag.get(key);if(old!=null){dagHits++;return old;}
+            Fold f=new Fold(foldDag.size()+1,value);foldDag.put(key,f);return f;
+        }
+        Fold fold(Node n,int depth){
+            Optional<Fold> cached=folds.get(n);if(cached!=null)return cached.orElse(null);
+            if(depth>=64||!optStep())return null;
+            Fold result=null;Long literal=compactLiteral(n);
+            if(literal!=null)result=intern(new FoldKey("literal",literal,0,0),literal);
+            else if(n.tag.equals("binary")&&Set.of("+","-","*").contains(n.value)){
+                Fold l=fold(n.children.get(0),depth+1),r=fold(n.children.get(1),depth+1);
+                if(l!=null&&r!=null)try{
+                    long v=switch(n.value){case "+"->Math.addExact(l.value,r.value);case "-"->Math.subtractExact(l.value,r.value);default->Math.multiplyExact(l.value,r.value);};
+                    if(v>=-(1L<<62)&&v<(1L<<62))result=intern(new FoldKey(n.value,0,l.id,r.id),v);
+                }catch(ArithmeticException ignored){}
+            }
+            folds.put(n,Optional.ofNullable(result));return result;
+        }
         RuntimeArm64(){this(HEAP_END-HEAP_START);}
         RuntimeArm64(long bytes){this(bytes,Set.of());}
-        RuntimeArm64(long bytes,Set<String> hardware){
-            this.hardware=Set.copyOf(hardware);
+        RuntimeArm64(long bytes,Set<String> hardware){this(bytes,hardware,2,100000);}
+        RuntimeArm64(long bytes,Set<String> hardware,int optLevel,long optBudget){
+            this.hardware=Set.copyOf(hardware);this.optLevel=optLevel;this.optBudget=optBudget;
             if(bytes<1024||bytes>HEAP_END-HEAP_START||bytes%8!=0)throw new IllegalArgumentException("heap budget must be 1024..16777216 bytes, divisible by 8");
             heapEnd=HEAP_START+bytes;bitmapEnd=BITMAP_START+((bytes+511)/512)*8;
         }
@@ -681,8 +722,14 @@ public final class Virelc {
             if(op.equals("-")&&x.tag.equals("number"))return value(a.negate(a.evaluate(x),n),n);
             Ty t=expr(x);if(op.equals("#")){if(t.element==null&&t.mapValue==null&&t!=Ty.STRING)throw error(n,"length requires collection or string");ld(0,0,0);if(t.mapValue!=null){imm(1,2);udiv(0,0,1);}call("num_encode");return Ty.INT;}switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);imm(1,1);imm(2,1);call("num_addsub");}case "~"->{require(t,Ty.INT,n);call("num_bit_not");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
         }
-        Ty binary(Node n){String op=n.value;Ty l=expr(n.children.get(0));
+        Ty binary(Node n){String op=n.value;
+            if(optLevel>=2){Fold f=fold(n,0);if(f!=null){foldHits++;numberLiteral(f.value);return Ty.INT;}}
+            Ty l=expr(n.children.get(0));
             if(op.equals("and")||op.equals("or")){require(l,Ty.BOOL,n);String done=fresh("short");zeroCmp(0);bc(op.equals("and")?EQ:NE,done);require(expr(n.children.get(1)),Ty.BOOL,n);label(done);return Ty.BOOL;}
+            if(optLevel>=1&&l==Ty.INT&&optStep()){
+                Long v=compactLiteral(n.children.get(1));Rewrite rewrite=v==null?null:RULES.get(new RuleKey(op,v));
+                if(rewrite!=null){ruleHits++;if(rewrite==Rewrite.SQUARE){mov(1,0);call("num_mul");}return Ty.INT;}
+            }
             push(0);Ty r=expr(n.children.get(1));pop(1);return bop(op,l,r,n);
         }
         Ty bop(String op,Ty l,Ty r,Node n){
@@ -1658,8 +1705,8 @@ public final class Virelc {
         System.out.println("P1: 15 parser/lexer cases passed");
         Arm64.tests();
     }
-    static void usage(){System.err.println("Usage: virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf> [--heap-bytes N] [--allow-hardware uart0,counter]; virelc --self-test");}
+    static void usage(){System.err.println("Usage: virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf> [--heap-bytes N] [--allow-hardware uart0,counter] [--opt-level 0..3] [--opt-budget N]; virelc --self-test");}
     public static void main(String[] args)throws Exception{
-        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if((args.length>=5&&args.length%2==1)&&args[0].equals("--target")&&(args[1].equals("arm64-virt")||args[1].equals("arm64-virt-runtime"))&&args[3].equals("-o")){Path entry=Path.of(args[2]);long heap=RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START;Set<String> hardware=new HashSet<>(),seen=new HashSet<>();for(int i=5;i<args.length;i+=2){if(!args[1].equals("arm64-virt-runtime")||!seen.add(args[i]))throw new Diagnostic(1,1,"invalid runtime option");switch(args[i]){case "--heap-bytes"->{try{heap=Long.parseLong(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid heap budget");}if(heap<1024||heap>RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START||heap%8!=0)throw new Diagnostic(1,1,"heap budget must be 1024..16777216 bytes, divisible by 8");}case "--allow-hardware"->{for(String cap:args[i+1].split(",",-1)){if(!Set.of("uart0","counter").contains(cap)||!hardware.add(cap))throw new Diagnostic(1,1,"unknown or duplicate hardware permission "+cap);}}default->throw new Diagnostic(1,1,"unknown runtime option "+args[i]);}}byte[] output=Arm64.elf(args[1].equals("arm64-virt-runtime")?new RuntimeArm64(heap,hardware).image(new Modules(entry).link(entry)):new Arm64().image(parse(Files.readString(entry,StandardCharsets.UTF_8))));Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((e.located?"":args.length>2&&args[0].equals("--target")?args[2]+":":args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
+        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if((args.length>=5&&args.length%2==1)&&args[0].equals("--target")&&(args[1].equals("arm64-virt")||args[1].equals("arm64-virt-runtime"))&&args[3].equals("-o")){Path entry=Path.of(args[2]);long heap=RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START;Set<String> hardware=new HashSet<>(),seen=new HashSet<>();int optLevel=2;long optBudget=100000;for(int i=5;i<args.length;i+=2){if(!args[1].equals("arm64-virt-runtime")||!seen.add(args[i]))throw new Diagnostic(1,1,"invalid runtime option");switch(args[i]){case "--heap-bytes"->{try{heap=Long.parseLong(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid heap budget");}if(heap<1024||heap>RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START||heap%8!=0)throw new Diagnostic(1,1,"heap budget must be 1024..16777216 bytes, divisible by 8");}case "--opt-level"->{try{optLevel=Integer.parseInt(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid optimization level");}if(optLevel<0||optLevel>3)throw new Diagnostic(1,1,"optimization level must be 0..3");}case "--opt-budget"->{try{optBudget=Long.parseLong(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid optimization budget");}if(optBudget<0||optBudget>1000000)throw new Diagnostic(1,1,"optimization budget must be 0..1000000");}case "--allow-hardware"->{for(String cap:args[i+1].split(",",-1)){if(!Set.of("uart0","counter").contains(cap)||!hardware.add(cap))throw new Diagnostic(1,1,"unknown or duplicate hardware permission "+cap);}}default->throw new Diagnostic(1,1,"unknown runtime option "+args[i]);}}RuntimeArm64 compiler=args[1].equals("arm64-virt-runtime")?new RuntimeArm64(heap,hardware,optLevel,optBudget):null;byte[] output=Arm64.elf(compiler!=null?compiler.image(new Modules(entry).link(entry)):new Arm64().image(parse(Files.readString(entry,StandardCharsets.UTF_8))));Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");if(compiler!=null)System.out.println("Optimization O"+optLevel+": rules="+compiler.ruleHits+", folds="+compiler.foldHits+", DAG reuse="+compiler.dagHits+", budget remaining="+compiler.optBudget);return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((e.located?"":args.length>2&&args[0].equals("--target")?args[2]+":":args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
     }
 }

@@ -1,0 +1,27 @@
+class Counter {
+    count=0
+    func next() {
+        this.count++
+        return this.count
+    }
+}
+func transform(x) {
+    a=(x+0)*1
+    b=(x-0)/1
+    c=x**2
+    d=x**1
+    return [a,b,c,d]
+}
+c=new Counter()
+io.println(transform(c.next()))
+io.println(c.count)
+io.println(transform(2/3))
+io.println(transform(100000000000000000000))
+a=(2+3)*(2+3)
+b=(2+3)*(2+3)
+io.println(a+b)
+s="Virel"
+io.println(s+0)
+io.println(c.next()**2)
+io.println(c.count)
+c.destroy()

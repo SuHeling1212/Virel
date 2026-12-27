@@ -9,7 +9,10 @@ trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 check() {
     target=$1; source=$2; expected=$3
     if [ "$#" -eq 5 ]; then
-        ./virelc --target "$target" "$source" -o "$TMP/kernel.elf" --heap-bytes "$4" --allow-hardware "$5"
+        case "$5" in
+            [0-3]) ./virelc --target "$target" "$source" -o "$TMP/kernel.elf" --heap-bytes "$4" --opt-level "$5";;
+            *) ./virelc --target "$target" "$source" -o "$TMP/kernel.elf" --heap-bytes "$4" --allow-hardware "$5";;
+        esac
     elif [ "$#" -eq 4 ]; then
         ./virelc --target "$target" "$source" -o "$TMP/kernel.elf" --heap-bytes "$4"
     else
@@ -108,3 +111,7 @@ printf '%s\n' 'u=device.get("uart0"); u.write(24,1)' > "$TMP/uart-denied.vir"
 check arm64-virt-runtime "$TMP/uart-denied.vir" 'Virel trap: hardware register access denied' 4096 uart0
 printf '%s\n' 'r=hardware.register("CNTVCT_EL0"); r.destroy(); r.read()' > "$TMP/register-stale.vir"
 check arm64-virt-runtime "$TMP/register-stale.vir" 'Virel trap: destroyed object reference' 4096 counter
+
+for opt in 0 2; do
+    check arm64-virt-runtime examples/optimization/kernel.vir '[1, 1, 1, 1]\n1\n[2/3, 2/3, 4/9, 2/3]\n[100000000000000000000, 100000000000000000000, 10000000000000000000000000000000000000000, 100000000000000000000]\n50\nVirel0\n4\n2' 16384 "$opt"
+done
