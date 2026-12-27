@@ -14,3 +14,4 @@ reject 'Timer.arm(true)' --mmu on --allow-hardware timer
 reject 'func hidden() { Timer.arm(1) }' --mmu on
 reject 'Timer.interrupts(0)' --mmu on --allow-hardware timer
 reject 'Timer.wait(false)' --mmu on --allow-hardware timer
+reject 'Timer.waitDevice(1)' --mmu on --allow-hardware timer

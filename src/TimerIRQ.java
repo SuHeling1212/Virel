@@ -29,6 +29,7 @@ final class TimerIRQ {
         a.imm(0,1);a.emit(0xd518cce0);a.emit(0xd5033fdf);a.emit(0xd65f03c0);
 
         // Snapshot after masking. A pending timer must wake WFI even with I set.
+        if(a.hardware.contains("uart0"))deviceWait();
         a.label("irq_wait");
         a.push(30);a.call("irq_program");
         a.imm(1,COUNT);a.ld(2,1,0);
@@ -59,5 +60,19 @@ final class TimerIRQ {
         a.label("irq_other");a.imm(1,1020);a.cmp(0,1);a.bc(RuntimeArm64.LO,"mmu_fault");
         a.label("irq_return");a.ld(0,31,0);a.ld(1,31,8);a.ld(2,31,16);
         a.addi(31,31,32);a.emit(0xd69f03e0);
+    }
+
+    // Single-core GICv3. Poll IAR with IRQ masked so no EL1 handler races us.
+    void deviceWait(){
+        a.label("device_wait");a.push(30);a.call("irq_program");
+        a.imm(0,DIST);write(0x84,2);write(0x420,0x80808080);write(0x104,2);
+        a.imm(0,Arm64.UART);write(0x38,0x50); // PL011 RX and receive timeout
+        a.label("device_sleep");a.emit(0xd5033f9f);a.emit(0xd503207f);
+        a.emit(0xd538cc02);a.imm(1,1020);a.cmp(2,1);a.bc(RuntimeArm64.HS,"device_sleep");
+        a.emit(0xd51be33f);a.emit(0xd5033fdf);
+        a.imm(0,Arm64.UART);write(0x38,0);
+        a.imm(0,DIST);write(0x184,2);write(0x284,2);
+        a.emit(0xd5033f9f);a.emit(0xd518cc22);a.emit(0xd5033fdf);
+        a.mov(0,2);a.pop(30);a.emit(0xd65f03c0);
     }
 }

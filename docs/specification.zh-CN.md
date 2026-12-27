@@ -275,3 +275,4 @@ Timer.wait(ticks) 与 Timer.arm 使用相同权限、平台及区间。替换此
 --task-a a.vir [--task-b b.vir] 需要 runtime、MMU、timer 和 GICv3。每槽 2 MiB 代码、2 MiB 堆，独立栈和 GC 区。仅活动槽映射到 EL0。CPU.resumeA(ticks) 或 CPU.resumeB(ticks) 取代当前定时器，返回时屏蔽 IRQ。返回 0 结束（含运行时停机）、1 时间片耗尽、2 CPU.yield()、3 硬件异常、4 输出字节。CPU.value() 返回最近一次异常 EC 或输出字节。结束及异常不可恢复。EL0 无直接设备权限，读取 UART 触发异常。仅适用于单核 QEMU virt 冷启动，主程序与外部原生代码均可信。未保存 SIMD 状态，编译器不生成 SIMD。
 CPU.mapA()/mapB()/unmapA()/unmapB() 控制 4 KiB 共享页授权。默认仅主程序可用。Shared.load(i) 获取、Shared.store(i,v) 发布、Shared.fetchAdd(i,v) 返回旧值并按 64 位回绕，Shared.fence() 发出 DMB ISH。索引 0..511。撤销映射不会擦除共享数据。
 可多次传 --native-object。每个对象仅一个 RX 段，允许无加数的 R_AARCH64_CALL26/JUMP26 指向签名匹配的全局 virel_u64_N_name。仍不支持数据重定位和浮点 ABI。
+Timer.waitDevice(ticks) 需要 timer,uart0 与 MMU。阻塞等待并确认中断，返回 27（超时）或 33（串口）。独占计时器，返回时 IRQ 被屏蔽，此调用不增加 Timer.interrupts()。

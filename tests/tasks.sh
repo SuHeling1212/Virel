@@ -25,3 +25,18 @@ io.println(CPU.resumeB(10000000)); CPU.unmapA(); io.println(CPU.resumeA(10000000
 Shared.store(0,18446744073709551615); io.println(Shared.fetchAdd(0,1)); io.println(Shared.load(0))' >"$t/kernel.vir"
 build "$t/kernel.vir" "$t/share.vir" "$t/share.vir"
 run_image "$t/main" '2\n42\n3\n3\n18446744073709551615\n0'
+./virelc --target arm64-virt-runtime examples/irq/device.vir -o "$t/uart" --mmu on --allow-hardware timer,uart0
+python3 - "$t/uart" <<'PY'
+import subprocess,sys,signal
+p=subprocess.Popen(['qemu-system-aarch64','-machine','virt,gic-version=3','-nodefaults','-cpu','cortex-a57','-display','none','-serial','stdio','-kernel',sys.argv[1]],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+try:
+    signal.alarm(10)
+    assert p.stdout.readline()==b'27\r\n'
+    p.stdin.write(b'X')
+    p.stdin.flush()
+    assert p.stdout.readline()==b'33\r\n'
+    assert p.stdout.readline()==b'X\r\n'
+finally:
+    p.kill()
+    p.wait()
+PY

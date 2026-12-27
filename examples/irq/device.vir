@@ -1,0 +1,1 @@
+io.println(Timer.waitDevice(62500)); io.println(Timer.waitDevice(62500000)); io.println(io.readKey())

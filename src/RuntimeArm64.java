@@ -157,7 +157,7 @@ final class RuntimeArm64 {
     static final Map<String,Integer> CORE_BUILTINS=Map.ofEntries(
         Map.entry("number",1),Map.entry("boolean",1),Map.entry("type",1),Map.entry("is",2),Map.entry("assert",1),
         Map.entry("math.abs",1),Map.entry("math.min",2),Map.entry("math.max",2),Map.entry("math.floor",1),Map.entry("math.ceil",1),Map.entry("math.round",1),Map.entry("math.pow",2),Map.entry("math.gcd",2),Map.entry("math.lcm",2),Map.entry("math.sum",1),Map.entry("math.sqrt",1));
-    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.arm","Timer.interrupts","CPU.level","CPU.id","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value","CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB","Shared.load","Shared.store","Shared.fetchAdd","Shared.fence");
+    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.waitDevice","Timer.arm","Timer.interrupts","CPU.level","CPU.id","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value","CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB","Shared.load","Shared.store","Shared.fetchAdd","Shared.fence");
     static boolean capability(Ty t){return t==Ty.MEMORY||t==Ty.UART||t==Ty.REGISTER;}
     record Fix(int index,String label,int bits){}
     record Function(Node node,List<Node> params,Klass owner,boolean constructor){}
@@ -398,6 +398,7 @@ final class RuntimeArm64 {
             if(!user||count!=0)throw error(n,"CPU.yield() requires an EL0 task");
             return;
         }
+        if(name.equals("Timer.waitDevice")&&!hardware.contains("uart0"))throw error(n,"requires uart0");
         if(name.startsWith("Shared.")){
             int arity=switch(name){case "Shared.fence"->0;case "Shared.load"->1;default->2;};
             if((!user&&tasks==null)||count!=arity)throw error(n,"shared page requires tasks and correct arity");
@@ -414,7 +415,7 @@ final class RuntimeArm64 {
         }
         if((name.startsWith("Timer.")||name.startsWith("CPU."))&&(!timer()||!mmuEnabled))
             throw error(n,"requires --allow-hardware timer and --mmu on");
-        boolean ok=switch(name){case "Timer.wait","Timer.arm"->count==1;case "Timer.interrupts","CPU.level","CPU.id"->count==0;case "Memory.allocate"->count==1||count==2;case "Memory.sizeOf","device.get","hardware.register"->count==1;case "Memory.pageSize"->count==0;default->false;};
+        boolean ok=switch(name){case "Timer.wait","Timer.waitDevice","Timer.arm"->count==1;case "Timer.interrupts","CPU.level","CPU.id"->count==0;case "Memory.allocate"->count==1||count==2;case "Memory.sizeOf","device.get","hardware.register"->count==1;case "Memory.pageSize"->count==0;default->false;};
         if(!ok)throw error(n,"wrong argument count for "+name);
     }
     void checkKnown(Ty got,Ty expected,Node n){if(got!=Ty.UNKNOWN)require(got,expected,n);}
@@ -434,6 +435,7 @@ final class RuntimeArm64 {
         capArity(n,name,args.size());
         if(name.equals("device.get")||name.equals("hardware.register")){deviceId(n,name);return name.equals("device.get")?Ty.UART:Ty.REGISTER;}
         if(name.equals("Memory.allocate")){for(Ty t:args)checkKnown(t,Ty.INT,n);return Ty.MEMORY;}
+        if(name.equals("Timer.waitDevice")){checkKnown(args.getFirst(),Ty.INT,n);return Ty.INT;}
         if(name.equals("Timer.arm")||name.equals("Timer.wait")){checkKnown(args.getFirst(),Ty.INT,n);return Ty.VOID;}
         if(name.startsWith("Shared.")){
             for(Ty t:args)checkKnown(t,Ty.INT,n);
@@ -452,6 +454,7 @@ final class RuntimeArm64 {
             case "Memory.allocate"->{if(count==1)imm(1,17);call("region_alloc");}
             case "Memory.sizeOf"->call("region_size");
             case "Memory.pageSize"->numberLiteral(4096);
+            case "Timer.waitDevice"->{call("device_wait");call("num_encode");}
             case "Timer.wait"->call("irq_wait");
             case "Timer.arm"->call("irq_arm");
             case "Timer.interrupts"->{imm(1,TimerIRQ.COUNT);ld(0,1,0);call("cap_uencode");}
