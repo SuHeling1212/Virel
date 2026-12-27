@@ -21,22 +21,26 @@ final class UserContext {
         for(int i=0;i<2;i++)if(code[i]!=null)System.arraycopy(code[i],0,out,start+i*BLOCK,code[i].length);
         return out;
     }
-    long table(int i){return ROOT+0x8000+i*4096;}
-    long context(int i){return ROOT+0x10000+i*4096;}
+    static final long[] RAM={0x46000000L,0x47000000L,0x41000000L,0x45200000L,0x43200000L};
+    long table(int i){return ROOT+0x20000+i*16384;}
+    long grant(int i){return table(i)+4096;}
+    long context(int i){return table(i)+8192;}
     void map(RuntimeArm64 a,long nx){
-        for(int i=0;i<2;i++)if(code[i]!=null){
-            a.tableEntry(table(i),9,(ROOT+0x6000+i*4096)|3);
-            a.tableEntry(table(i),0,(0x40200000L+i*BLOCK)|0x7c5L|(1L<<53));
+        for(int i=0;i<RAM.length;i++)if(i>=2||code[i]!=null){
+            if(i>=2)for(int b=0;b<7;b++)
+                a.tableEntry(RuntimeArm64.PT_RAM,(int)((RAM[i]-0x40000000L)/BLOCK)+b,(RAM[i]+b*BLOCK)|nx|0x705);
+            a.tableEntry(table(i),9,grant(i)|3);
+            a.tableEntry(table(i),0,(0x40200000L+(i>=2?0:i)*BLOCK)|0x7c5L|(1L<<53));
             // Map only the upper MiB of the stack block. Leave a hardware guard below.
-            long stack=ROOT+0xa000+i*4096;
+            long stack=table(i)+12288;
             a.tableEntry(table(i),2,stack|3);
-            a.imm(9,stack+2048);a.imm(10,(0x46100000L+i*0x1000000L)|nx|0x747);
+            a.imm(9,stack+2048);a.imm(10,(RAM[i]+0x100000)|nx|0x747);
             a.imm(11,stack+4096);a.imm(12,4096);
             a.label("task_stack"+i);
             a.st(10,9,0);a.addi(9,9,8);a.add(10,10,12);a.cmp(9,11);
             a.bc(RuntimeArm64.LO,"task_stack"+i);
             for(int j=3;j<=8;j++)
-                a.tableEntry(table(i),j,(0x46000000L+i*0x1000000L+(j-2)*BLOCK)|nx|0x745);
+                a.tableEntry(table(i),j,(RAM[i]+(j-2)*BLOCK)|nx|0x745);
             a.tableEntry(context(i),32,0x80000000L);
             a.tableEntry(context(i),33,0x340);
             a.tableEntry(context(i),31,0x805fffd0L);
@@ -45,7 +49,7 @@ final class UserContext {
     static final long PAGE=ROOT+0x13000;
     // The lower address space is detached while EL1 changes grants.
     void bind(RuntimeArm64 a,String name){
-        long l3=ROOT+(name.endsWith("A")?0x6000:0x7000);
+        long l3=grant(name.endsWith("A")?0:1);
         a.tableEntry(l3,0,name.startsWith("CPU.map")?PAGE|0x747L|(3L<<53):0);
         invalidate(a);
     }
@@ -76,8 +80,39 @@ final class UserContext {
         a.emit(0xd5384020);a.st(0,30,256);
         a.emit(0xd5384000);a.st(0,30,264);
     }
+    void dispatch(RuntimeArm64 a,String op){
+        String end=a.fresh("dispatch_end");
+        for(int i=2;i<RAM.length;i++){
+            String next=a.fresh("next_slot");
+            a.imm(3,context(i));a.ld(4,3,296);
+            if(op.equals("CPU.create")){
+                a.zeroCmp(4);a.bc(RuntimeArm64.NE,next);
+                // Clear the previous tenant's entire frame and private memory.
+                a.imm(5,RAM[i]);a.imm(6,RAM[i]+7L*BLOCK);
+                String clear=a.fresh("scrub");a.label(clear);
+                a.st(31,5,0);a.addi(5,5,8);a.cmp(5,6);a.bc(RuntimeArm64.LO,clear);
+                for(int k=0;k<=288;k+=8)a.st(31,3,k);
+                a.tableEntry(grant(i),0,0);
+                a.tableEntry(context(i),32,0x80000000L);
+                a.tableEntry(context(i),33,0x340);
+                a.tableEntry(context(i),31,0x805fffd0L);
+                a.imm(5,VALUE+8);a.ld(0,5,0);a.addi(0,0,2);
+                a.zeroCmp(0);a.bc(RuntimeArm64.MI,"trap");
+                a.st(0,5,0);a.addi(0,0,1);a.st(0,3,296);
+            }else{
+                a.zeroCmp(4);a.bc(RuntimeArm64.EQ,next);
+                a.cmp(0,4);a.bc(RuntimeArm64.NE,next);
+                if(op.equals("CPU.release")){a.st(31,3,296);a.imm(0,1);}
+                else{a.mov(0,1);a.call("enter"+i);a.call("num_encode");}
+            }
+            a.branch(end);a.label(next);
+        }
+        if(op.equals("CPU.resume"))a.numberLiteral(-1);
+        else a.imm(0,op.equals("CPU.create")?1:0);
+        a.label(end);
+    }
     void emit(RuntimeArm64 a){
-        for(int i=0;i<2;i++)if(code[i]!=null){
+        for(int i=0;i<RAM.length;i++)if(i>=2||code[i]!=null){
             a.label("enter"+i);a.push(30);a.call("cap_u64");a.pop(30);
             a.zeroCmp(0);a.bc(RuntimeArm64.EQ,"irq_range");
             a.imm(1,0x7fffffff);a.cmp(0,1);a.bc(RuntimeArm64.HI,"irq_range");

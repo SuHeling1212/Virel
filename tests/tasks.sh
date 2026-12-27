@@ -71,3 +71,21 @@ io.println(Shared.load(1))
 VIR
 build "$t/control.vir" "$t/work.vir" "$d/b.vir"
 run_image "$t/main" '1\n0\n5000050000'
+cat >"$t/dynamic.vir" <<'VIR'
+a=CPU.create()
+b=CPU.create()
+c=CPU.create()
+io.println(CPU.create())
+io.println(CPU.resume(c,10000000))
+io.println(CPU.resume(a,10000000))
+io.println(CPU.resume(b,10000000))
+io.println(CPU.release(a))
+d=CPU.create()
+io.println(CPU.resume(a,10000000))
+io.println(CPU.release(a))
+io.println(CPU.resume(d,10000000))
+io.println(CPU.resume(c,10000000))
+io.println(CPU.value())
+VIR
+build "$t/dynamic.vir" "$d/a.vir" "$d/b.vir"
+run_image "$t/main" '0\n2\n2\n2\ntrue\n-1\nfalse\n2\n4\n52'
