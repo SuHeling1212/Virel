@@ -2,18 +2,19 @@ import java.util.*;
 
 final class LibHeap {
     static void bitmapAddress(RuntimeArm64 rt) {
-        rt.imm(1, rt.HEAP_START);
-        rt.sub(2, 0, 1);
-        rt.imm(1, 8);
-        rt.udiv(2, 2, 1);
-        rt.imm(1, 64);
-        rt.udiv(3, 2, 1);
-        rt.msub(4, 3, 1, 2);
-        rt.imm(1, rt.BITMAP_START);
-        rt.imm(5, 8);
-        rt.madd(3, 3, 5, 1);
-        rt.imm(5, 1);
-        rt.lslv(4, 5, 4);
+        // x9..x13 are invariant during collection. LSLV masks to six bits.
+        rt.sub(2, 0, 9);
+        rt.udiv(2, 2, 10);
+        rt.udiv(3, 2, 11);
+        rt.madd(3, 3, 10, 12);
+        rt.lslv(4, 13, 2);
+    }
+    // Header states: 0 free, 1 traced, 2 pointer-free. Mark adds two.
+    // Use only immediately after allocation, before publishing x0.
+    static void pointerFree(RuntimeArm64 rt) {
+        rt.subi(3, 0, 8);
+        rt.imm(4, 2);
+        rt.st(4, 3, 0);
     }
     static void heapRuntime(RuntimeArm64 rt) {
         // Uninitialized payload is legal only for full overwrites with no
@@ -152,6 +153,11 @@ final class LibHeap {
         rt.push(30);
         rt.imm(19, rt.BITMAP_START);
         rt.imm(20, rt.bitmapEnd);
+        rt.imm(9, rt.HEAP_START);
+        rt.imm(10, 8);
+        rt.imm(11, 64);
+        rt.imm(12, rt.BITMAP_START);
+        rt.imm(13, 1);
         rt.label("gc_clear_bitmap");
         rt.cmp(19, 20);
         rt.bc(RuntimeArm64.HS, "gc_build_start");
@@ -216,10 +222,10 @@ final class LibHeap {
         rt.ld(20, 19, 0);
         rt.add(21, 19, 20);
         rt.ld(3, 19, 8);
-        rt.imm(4, 2);
+        rt.imm(4, 3);
         rt.cmp(3, 4);
-        rt.bc(RuntimeArm64.NE, "gc_free_block");
-        rt.imm(3, 1);
+        rt.bc(RuntimeArm64.LO, "gc_free_block");
+        rt.subi(3, 3, 2);
         rt.st(3, 19, 8);
         rt.zeroCmp(22);
         rt.bc(RuntimeArm64.EQ, "gc_sweep_next");
@@ -267,11 +273,13 @@ final class LibHeap {
         rt.bc(RuntimeArm64.EQ, "mark_done");
         rt.subi(6, 0, 8);
         rt.ld(7, 6, 0);
-        rt.imm(2, 1);
-        rt.cmp(7, 2);
-        rt.bc(RuntimeArm64.NE, "mark_done");
+        // The bitmap excludes free blocks. Only traced payloads enter the worklist.
         rt.imm(2, 2);
+        rt.cmp(7, 2);
+        rt.bc(RuntimeArm64.HI, "mark_done");
+        rt.addi(2, 7, 2);
         rt.st(2, 6, 0);
+        rt.bc(RuntimeArm64.EQ, "mark_done");
         rt.imm(3, rt.MARK_END);
         rt.cmp(25, 3);
         rt.bc(RuntimeArm64.HS, "memory_trap");
