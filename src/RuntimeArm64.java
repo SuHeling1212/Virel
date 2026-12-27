@@ -157,7 +157,7 @@ final class RuntimeArm64 {
     static final Map<String,Integer> CORE_BUILTINS=Map.ofEntries(
         Map.entry("number",1),Map.entry("boolean",1),Map.entry("type",1),Map.entry("is",2),Map.entry("assert",1),
         Map.entry("math.abs",1),Map.entry("math.min",2),Map.entry("math.max",2),Map.entry("math.floor",1),Map.entry("math.ceil",1),Map.entry("math.round",1),Map.entry("math.pow",2),Map.entry("math.gcd",2),Map.entry("math.lcm",2),Map.entry("math.sum",1),Map.entry("math.sqrt",1));
-    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.arm","Timer.interrupts","CPU.level","CPU.id","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value");
+    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.arm","Timer.interrupts","CPU.level","CPU.id","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value","CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB","Shared.load","Shared.store","Shared.fetchAdd","Shared.fence");
     static boolean capability(Ty t){return t==Ty.MEMORY||t==Ty.UART||t==Ty.REGISTER;}
     record Fix(int index,String label,int bits){}
     record Function(Node node,List<Node> params,Klass owner,boolean constructor){}
@@ -398,6 +398,15 @@ final class RuntimeArm64 {
             if(!user||count!=0)throw error(n,"CPU.yield() requires an EL0 task");
             return;
         }
+        if(name.startsWith("Shared.")){
+            int arity=switch(name){case "Shared.fence"->0;case "Shared.load"->1;default->2;};
+            if((!user&&tasks==null)||count!=arity)throw error(n,"shared page requires tasks and correct arity");
+            return;
+        }
+        if(name.startsWith("CPU.map")||name.startsWith("CPU.unmap")){
+            if(tasks==null||count!=0||name.endsWith("B")&&tasks.code[1]==null)throw error(n,"missing task or unexpected argument");
+            return;
+        }
         if(name.startsWith("CPU.resume")||name.equals("CPU.value")){
             if(tasks==null||name.endsWith("B")&&tasks.code[1]==null)throw error(n,"missing EL0 task");
             if(count!=(name.equals("CPU.value")?0:1))throw error(n,"wrong task argument count");
@@ -426,7 +435,11 @@ final class RuntimeArm64 {
         if(name.equals("device.get")||name.equals("hardware.register")){deviceId(n,name);return name.equals("device.get")?Ty.UART:Ty.REGISTER;}
         if(name.equals("Memory.allocate")){for(Ty t:args)checkKnown(t,Ty.INT,n);return Ty.MEMORY;}
         if(name.equals("Timer.arm")||name.equals("Timer.wait")){checkKnown(args.getFirst(),Ty.INT,n);return Ty.VOID;}
-        if(name.equals("CPU.yield"))return Ty.VOID;
+        if(name.startsWith("Shared.")){
+            for(Ty t:args)checkKnown(t,Ty.INT,n);
+            return name.equals("Shared.store")||name.equals("Shared.fence")?Ty.VOID:Ty.INT;
+        }
+        if(name.startsWith("CPU.map")||name.startsWith("CPU.unmap")||name.equals("CPU.yield"))return Ty.VOID;
         if(name.startsWith("CPU.resume"))checkKnown(args.getFirst(),Ty.INT,n);
         if(name.equals("Memory.sizeOf"))checkKnown(args.get(0),Ty.MEMORY,n);
         return Ty.INT;
@@ -442,6 +455,8 @@ final class RuntimeArm64 {
             case "Timer.wait"->call("irq_wait");
             case "Timer.arm"->call("irq_arm");
             case "Timer.interrupts"->{imm(1,TimerIRQ.COUNT);ld(0,1,0);call("cap_uencode");}
+            case "CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB"->tasks.bind(this,name);
+            case "Shared.load","Shared.store","Shared.fetchAdd","Shared.fence"->UserContext.shared(this,name);
             case "CPU.yield"->emit(0xd4000041);
             case "CPU.value"->{imm(1,UserContext.VALUE);ld(0,1,0);call("cap_uencode");}
             case "CPU.resumeA","CPU.resumeB"->{call(name.endsWith("A")?"enter0":"enter1");call("num_encode");}
@@ -1938,7 +1953,7 @@ final class RuntimeArm64 {
         emit(0xd5034fdf); // mask DAIF during bootstrap
         imm(0,Arm64.LOAD+labels.get("mmu_vectors")*4L);emit(0xd518c000); // VBAR_EL1
         emit(0xd5033fdf);
-        imm(9,PT_ROOT);imm(10,tasks!=null?PT_ROOT+0x13000:PT_STACK+(timer()?8192:4096));
+        imm(9,PT_ROOT);imm(10,tasks!=null?PT_ROOT+0x14000:PT_STACK+(timer()?8192:4096));
         label("mmu_clear");cmp(9,10);bc(HS,"mmu_tables");st(31,9,0);addi(9,9,8);branch("mmu_clear");
         label("mmu_tables");
         tableEntry(PT_ROOT,0,PT_LOW|3);tableEntry(PT_ROOT,1,PT_RAM|3);

@@ -25,6 +25,7 @@ final class UserContext {
     long context(int i){return ROOT+0x10000+i*4096;}
     void map(RuntimeArm64 a,long nx){
         for(int i=0;i<2;i++)if(code[i]!=null){
+            a.tableEntry(table(i),9,(ROOT+0x6000+i*4096)|3);
             a.tableEntry(table(i),0,(0x40200000L+i*BLOCK)|0x7c5L|(1L<<53));
             for(int j=2;j<=8;j++)
                 a.tableEntry(table(i),j,(0x46000000L+i*0x1000000L+(j-2)*BLOCK)|nx|0x745);
@@ -32,6 +33,29 @@ final class UserContext {
             a.tableEntry(context(i),33,0x340);
             a.tableEntry(context(i),31,0x805fffd0L);
         }
+    }
+    static final long PAGE=ROOT+0x13000;
+    // The lower address space is detached while EL1 changes grants.
+    void bind(RuntimeArm64 a,String name){
+        long l3=ROOT+(name.endsWith("A")?0x6000:0x7000);
+        a.tableEntry(l3,0,name.startsWith("CPU.map")?PAGE|0x747L|(3L<<53):0);
+        invalidate(a);
+    }
+    static void shared(RuntimeArm64 a,String name){
+        if(name.equals("Shared.fence")){a.emit(0xd5033bbf);return;}
+        boolean load=name.equals("Shared.load");
+        if(!load)a.push(1);
+        a.call("cap_u64");a.imm(1,512);a.cmp(0,1);a.bc(RuntimeArm64.HS,"trap");
+        a.imm(1,3);a.lslv(0,0,1);a.imm(1,a.user?0x81200000L:PAGE);a.add(2,1,0);
+        if(load)a.emit(0xc8dffc40); // LDAR x0,[x2]
+        else{
+            a.pop(0);a.push(2);a.call("cap_u64");a.pop(2);
+            if(name.equals("Shared.store")){a.emit(0xc89ffc40);return;}
+            String retry=a.fresh("exclusive");a.label(retry);
+            a.emit(0xc85ffc41);a.add(3,1,0);a.emit(0xc804fc43); // LDAXR / STLXR
+            a.zeroCmp(4);a.bc(RuntimeArm64.NE,retry);a.mov(0,1);
+        }
+        a.call("cap_uencode");
     }
     void invalidate(RuntimeArm64 a){
         a.emit(0xd5033f9f);a.emit(0xd508871f);a.emit(0xd5033f9f);a.emit(0xd5033fdf);

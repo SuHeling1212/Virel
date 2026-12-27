@@ -18,3 +18,10 @@ build "$t/kernel.vir" "$t/spin.vir" "$t/fault.vir"
 run_image "$t/main" '1\n3\n36\n1\n3'
 echo 'Timer.arm(1)' >"$t/bad.vir"
 if build "$d/kernel.vir" "$t/bad.vir" "$d/b.vir"; then exit 1; fi
+echo 'Shared.fetchAdd(511,5); CPU.yield(); Shared.load(511)' >"$t/share.vir"
+echo 'Shared.store(511,37); CPU.mapA(); Shared.fence()
+io.println(CPU.resumeA(10000000)); io.println(Shared.load(511))
+io.println(CPU.resumeB(10000000)); CPU.unmapA(); io.println(CPU.resumeA(10000000))
+Shared.store(0,18446744073709551615); io.println(Shared.fetchAdd(0,1)); io.println(Shared.load(0))' >"$t/kernel.vir"
+build "$t/kernel.vir" "$t/share.vir" "$t/share.vir"
+run_image "$t/main" '2\n42\n3\n3\n18446744073709551615\n0'
