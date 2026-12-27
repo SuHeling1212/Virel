@@ -12,6 +12,11 @@ final class RuntimeArm64 {
     static final long BITMAP_START=0x43000000L, MARK_START=0x44000000L, MARK_END=0x44800000L;
     final long heapEnd,bitmapEnd;
     final Set<String> hardware;
+    NativeObject nativeObject;
+    void nativeArity(String name,int count,Node n){
+        var entry=nativeObject==null?null:nativeObject.exports.get(name);
+        if(entry==null||entry.arity()!=count)throw error(n,"missing native binding or wrong arity: "+name);
+    }
     boolean mmuEnabled=false;
     String mmuProbe="";
     static final long PT_ROOT=0x45000000L, PT_LOW=PT_ROOT+4096,PT_RAM=PT_ROOT+8192,PT_UART=PT_ROOT+12288,PT_STACK=PT_ROOT+16384;
@@ -855,6 +860,14 @@ final class RuntimeArm64 {
         if(TEXT_BUILTINS.containsKey(name))return textCall(n,name);
         if(ARRAY_BUILTINS.containsKey(name))return arrayCall(n,name);
         if(CORE_BUILTINS.containsKey(name))return coreCall(n,name);
+        if(name.startsWith("native.")){
+            nativeArity(name,count,n);
+            for(int i=1;i<=count;i++){
+                require(expr(n.children().get(i)),Ty.INT,n);call("cap_u64");push(0);
+            }
+            int cleanup=prepareCall(count);call(name);finishCall(cleanup);
+            call("cap_uencode");return Ty.INT;
+        }
         if(CAP_BUILTINS.contains(name))return capCall(n,name);
         if(STRING_BUILTINS.containsKey(name)){
             if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
@@ -1001,6 +1014,11 @@ final class RuntimeArm64 {
                 return arrayCallType(name,args,n);
             }
             if(CORE_BUILTINS.containsKey(name))return coreType(name,args,n);
+            if(name.startsWith("native.")){
+                nativeArity(name,count,n);
+                for(Ty t:args)checkKnown(t,Ty.INT,n);
+                return Ty.INT;
+            }
             if(CAP_BUILTINS.contains(name))return capCallType(n,name,args);
             String key=name+"/"+count;
             if(!functions.containsKey(key))throw error(n,"unresolved runtime function: "+key);
@@ -1044,6 +1062,7 @@ final class RuntimeArm64 {
             else if(TEXT_BUILTINS.containsKey(name)){if(count!=TEXT_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
             else if(ARRAY_BUILTINS.containsKey(name)){if(count!=ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
             else if(CORE_BUILTINS.containsKey(name)){if(count!=CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
+            else if(name.startsWith("native."))nativeArity(name,count,n);
             else if(CAP_BUILTINS.contains(name)){capArity(n,name,count);if(name.equals("device.get")||name.equals("hardware.register"))deviceId(n,name);}
             else if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
             for(int i=1;i<n.children().size();i++)shapeCheck(n.children().get(i));return;
@@ -1930,7 +1949,7 @@ final class RuntimeArm64 {
         optimized=ir.optimize(optimized);
         if(optimized==program)return checked;
         RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget);
-        next.mmuEnabled=mmuEnabled;
+        next.nativeObject=nativeObject;next.mmuEnabled=mmuEnabled;
         next.mmuProbe=mmuProbe;
         byte[] candidate;
         try{candidate=next.emitImage(optimized);}
@@ -1951,6 +1970,6 @@ final class RuntimeArm64 {
         if(mmuEnabled)mmuVectors();
         imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);
         if(mmuEnabled){call("mmu_enable");mmuProbe();}
-        reset(null);prologue();for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(!Set.of("func","const","class").contains(n.tag()))statement(n);}branch("halt");for(Unit u:units.values())function(u);runtime();resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
+        reset(null);prologue();for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(!Set.of("func","const","class").contains(n.tag()))statement(n);}branch("halt");for(Unit u:units.values())function(u);runtime();if(nativeObject!=null)nativeObject.emit(this);resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
     }
 }
