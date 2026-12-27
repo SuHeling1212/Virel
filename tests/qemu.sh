@@ -110,7 +110,7 @@ check arm64-virt-runtime "$TMP/region-bounds.vir" 'Virel trap: memory capability
 printf '%s\n' 'm=Memory.allocate(8); b=m; m.destroy(); io.println(b.read(0))' > "$TMP/region-stale.vir"
 check arm64-virt-runtime "$TMP/region-stale.vir" 'Virel trap: destroyed object reference'
 
-check arm64-virt-runtime examples/hardware/kernel.vir 'true\nUART { name: uart0, func read, func write, func receive }\nA\ntrue\nfalse\ntrue\nfalse\nHardwareRegister { name: CNTVCT_EL0, func read }\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue' 4096 uart0,counter
+check arm64-virt-runtime examples/hardware/kernel.vir 'true\nUART { name: uart0, func read, func write, func receive, func readable }\nA\ntrue\nfalse\ntrue\nfalse\nHardwareRegister { name: CNTVCT_EL0, func read }\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue' 4096 uart0,counter
 printf '%s\n' 'u=device.get("uart0"); u.write(24,1)' > "$TMP/uart-denied.vir"
 check arm64-virt-runtime "$TMP/uart-denied.vir" 'Virel trap: hardware register access denied' 4096 uart0
 printf '%s\n' 'r=hardware.register("CNTVCT_EL0"); r.destroy(); r.read()' > "$TMP/register-stale.vir"
@@ -163,3 +163,5 @@ check arm64-virt-runtime "$TMP/callback-stale.vir" 'Virel trap: destroyed object
 python3 tests/console_qemu.py "$TMP/console.elf" "$(python3 -c 'print("😀中文\r\nABC\nXYZ!".encode().hex())')" 'READY\n😀\n中文\nABC\n[88, 89, 90]\nraw:XYZ\n33'
 ./virelc --target arm64-virt-runtime examples/console/long-line.vir -o "$TMP/console.elf" --heap-bytes 4096 --mmu "${VIREL_QEMU_MMU:-off}"
 python3 tests/console_qemu.py "$TMP/console.elf" "$(python3 -c 'print(("中"+"x"*100+"文\r\n\n").encode().hex())')" 'READY\n102\n中\n文\ntrue'
+./virelc --target arm64-virt-runtime examples/console/poll.vir -o "$TMP/poll.elf" --allow-hardware uart0 --mmu "${VIREL_QEMU_MMU:-off}"
+python3 tests/console_qemu.py "$TMP/poll.elf" 00 'READY\ntrue\n0\nfalse'

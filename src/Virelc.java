@@ -561,7 +561,7 @@ public final class Virelc {
         Ty capMethodType(Node n,Ty recv,List<Ty> args){
             int count=args.size();
             if(recv!=Ty.MEMORY){
-                Ty result=switch(n.value){case "destroy"->Ty.VOID;case "exists"->Ty.BOOL;case "type"->Ty.STRING;case "read"->Ty.INT;case "receive"->{if(recv!=Ty.UART)throw error(n,"receive requires UART");yield Ty.INT;}case "write"->{if(recv!=Ty.UART)throw error(n,"register is read only");yield Ty.VOID;}default->throw error(n,"unknown hardware method "+n.value);};
+                Ty result=switch(n.value){case "destroy"->Ty.VOID;case "exists"->Ty.BOOL;case "type"->Ty.STRING;case "read"->Ty.INT;case "readable"->{if(recv!=Ty.UART)throw error(n,"readable requires UART");yield Ty.BOOL;}case "receive"->{if(recv!=Ty.UART)throw error(n,"receive requires UART");yield Ty.INT;}case "write"->{if(recv!=Ty.UART)throw error(n,"register is read only");yield Ty.VOID;}default->throw error(n,"unknown hardware method "+n.value);};
                 int expected=switch(n.value){case "read"->recv==Ty.UART?1:0;case "write"->2;default->0;};
                 if(count!=expected)throw error(n,"wrong argument count for hardware "+n.value);
                 for(Ty t:args)checkKnown(t,Ty.INT,n);return result;
@@ -583,7 +583,7 @@ public final class Virelc {
             alive(0);push(0);List<Ty> args=new ArrayList<>();
             for(int i=1;i<n.children.size();i++){Ty t=expr(n.children.get(i));requireValue(t,n);args.add(t);push(0);}
             Ty result=capMethodType(n,recv,args);for(int i=count;i>=0;i--)pop(i);
-            if(recv!=Ty.MEMORY){call(recv==Ty.REGISTER?"register_read":n.value.equals("read")?"uart_read":n.value.equals("receive")?"uart_receive":"uart_write");return result;}
+            if(recv!=Ty.MEMORY){call(recv==Ty.REGISTER?"register_read":n.value.equals("read")?"uart_read":n.value.equals("receive")?"uart_receive":n.value.equals("readable")?"uart_readable":"uart_write");return result;}
             switch(n.value){
                 case "size"->call("region_size");
                 case "read"->{if(count==1)imm(2,3);call("region_read");}
@@ -1669,7 +1669,7 @@ public final class Virelc {
             label("register_value");branch("cap_uencode");
             label("print_device");alive(0);push(30);ld(3,0,8);zeroCmp(3);bc(EQ,"print_uart");imm(4,1);cmp(3,4);bc(EQ,"print_counter");text("HardwareRegister { name: CNTFRQ_EL0, func read }");branch("print_device_done");
             label("print_counter");text("HardwareRegister { name: CNTVCT_EL0, func read }");branch("print_device_done");
-            label("print_uart");text("UART { name: uart0, func read, func write, func receive }");
+            label("print_uart");text("UART { name: uart0, func read, func write, func receive, func readable }");
             label("print_device_done");pop(30);emit(0xd65f03c0);
             label("hardware_trap");text("Virel trap: hardware register access denied\r\n");branch("halt");
         }
@@ -1852,6 +1852,8 @@ public final class Virelc {
             label("getc_wait");a.load32(10,9,0x18);emit(0x37000000|(4<<19)|((-1&0x3fff)<<5)|10);
             a.load32(0,9,0);imm(3,0xf00);andReg(4,0,3);zeroCmp(4);bc(NE,"uart_rx_trap");imm(3,255);andReg(0,0,3);emit(0xd65f03c0);
             label("uart_rx_trap");text("Virel trap: UART receive error\r\n");branch("halt");
+            label("uart_readable");alive(0);imm(9,Arm64.UART);emit(0xd5033fbf);
+            a.load32(0,9,24);emit(0xd5033fbf);imm(3,16);andReg(0,0,3);zeroCmp(0);cset(0,EQ);emit(0xd65f03c0);
             label("uart_receive");alive(0);push(30);imm(3,LINE_CR_PENDING);st(31,3,0);emit(0xd5033fbf);call("getc");emit(0xd5033fbf);call("num_encode");pop(30);emit(0xd65f03c0);
 
             label("io_read");saveBig();imm(3,LINE_CR_PENDING);st(31,3,0);mov(19,0);call("alloc_array");mov(20,0);imm(21,0);

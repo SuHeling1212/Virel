@@ -1,0 +1,6 @@
+port=device.get("uart0")
+io.println("READY")
+while !port.readable() {}
+io.println(port.readable())
+io.println(port.receive())
+io.println(port.readable())
