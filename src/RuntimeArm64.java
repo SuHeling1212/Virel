@@ -250,8 +250,9 @@ final class RuntimeArm64 {
     void requireValue(Ty t,Node n){if(t==Ty.VOID||t==Ty.UNKNOWN)throw error(n,"expression does not produce a resolved value");}
     int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=slots.size()*8;slots.put(name,next);return next;}
     void reset(String ret){expectedReturn=null;currentClass=null;slots=new LinkedHashMap<>();types=new LinkedHashMap<>();assigned=new LinkedHashSet<>();returnLabel=ret;loops.clear();}
-    void bind(String name,Ty t,Node n){if(name.equals("this"))throw error(n,"cannot rebind this");requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&!assignable(t,prev))throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));assigned.add(name);}
-    Ty load(String name,Node n){if(!assigned.contains(name))throw error(n,"variable not definitely assigned: "+name);ld(0,29,slot(name,n));return types.get(name);}
+    String hotLocal;
+    void bind(String name,Ty t,Node n){if(name.equals("this"))throw error(n,"cannot rebind this");requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&!assignable(t,prev))throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));if(name.equals(hotLocal))mov(18,0);assigned.add(name);}
+    Ty load(String name,Node n){if(!assigned.contains(name))throw error(n,"variable not definitely assigned: "+name);if(name.equals(hotLocal))mov(0,18);else ld(0,29,slot(name,n));return types.get(name);}
     void numberLiteral(long x){if(x>=-(1L<<62)&&x<(1L<<62))imm(0,(x<<1)|1);else{imm(0,x);call("num_encode");}}
     void numberLiteral(BigInteger x,Node n){
         try{numberLiteral(x.longValueExact());return;}catch(ArithmeticException ignored){}
@@ -697,13 +698,16 @@ final class RuntimeArm64 {
             Node left=n.children().get(0),right=n.children().get(1);
             Long bound=compactLiteral(right);
             if(left.tag().equals("name")&&!consts.containsKey(left.value())&&types.get(left.value())==Ty.INT&&bound!=null){
-                load(left.value(),left);mov(1,0);numberLiteral(bound);
+                boolean cached=left.value().equals(hotLocal)&&assigned.contains(hotLocal);
+                if(!cached){load(left.value(),left);mov(1,0);}
+                numberLiteral(bound);
                 String slow=fresh("boxed"),body=fresh("body");
-                imm(2,1);andReg(2,1,2);zeroCmp(2);bc(EQ,slow);
-                cmp(1,0);
+                int index=cached?18:1;
+                emit(0xf240001f|(index<<5));bc(EQ,slow); // TST index,#1
+                cmp(index,0);
                 int fail=switch(n.value()){case "<"->GE;case ">"->LE;case "<="->GT;default->LT;};
                 bc(fail,exit);branch(body);
-                label(slow);call("num_compare");zeroCmp(0);bc(fail,exit);
+                label(slow);if(cached)mov(1,18);call("num_compare");zeroCmp(0);bc(fail,exit);
                 label(body);return;
             }
         }
@@ -1272,8 +1276,9 @@ final class RuntimeArm64 {
         Function f=u.function;Node body=u.body;
         if(u.result!=Ty.VOID&&!returns(body))throw error(f.node,"function lacks explicit value return on all paths");
         String ret=fresh("ret");reset(ret);expectedReturn=u.result;currentClass=f.owner;label(u.label);prologue();
-        for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8)ld(9,29,FRAME+16+(i-8)*8);st(i<8?i:9,29,slot(p.value(),p));}
-        statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);epilogue();
+        hotLocal=optLevel>=2&&f.owner==null?new HotLocal(this).pick(body):null;
+        for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8)ld(9,29,FRAME+16+(i-8)*8);st(i<8?i:9,29,slot(p.value(),p));if(p.value().equals(hotLocal))mov(18,i<8?i:9);}
+        statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);epilogue();hotLocal=null;
     }
     // A block has [byte size, allocation state, payload...].
     // Payload layout is unchanged. Metadata and the start bitmap cannot be addressed by source.

@@ -81,6 +81,7 @@ def trace(path):
             write(rd,arithmetic(read(rn,True),(w>>10)&0xfff,True,True))
         elif w&0xffe0fc00 in (0x8b000000,0xab000000,0xeb000000,0xcb000000): # ADDS/SUBS/SUB reg
             write(rd,arithmetic(read(rn),read(rm),bool(w&0x40000000),bool(w&0x20000000)))
+        elif w&0xfffffc1f==0xf240001f: nzcv[:]=[False,(read(rn)&1)==0,False,False] # TST Xn,#1
         elif w&0xffe0fc00==0x8a000000: write(rd,read(rn)&read(rm)) # AND X
         elif w&0xffe0fc00==0xaa000000: write(rd,read(rn)|read(rm)) # ORR X
         elif w&0xffe0fc00==0xca000000: write(rd,read(rn)^read(rm)) # EOR X

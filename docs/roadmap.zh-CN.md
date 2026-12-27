@@ -117,3 +117,4 @@ QEMU 10.0.13 使用 icount shift=0，读取 CNTVCT_EL0 差值。每级预热一�
 - P7o Pages.allocate() 分配清零的 4 KiB 页，池容量 256 页，耗尽返回 0。Pages.map(id,slot,page) 只允许动态任务槽 1..256，Shared 的字索引为 slot*512+offset。Pages.unmap(id,slot) 撤销，Pages.free(page) 释放并撤销全部映射。
 - P7p --allow-hardware timer,spi 与 MMU 开启时，IRQ.wait(id,ticks) 临时注册并等待 GICv3 SPI 32..63，确认后返回编号或超时 27。IRQ.signal(id) 软件置位。独占中断组及计时器，不可与其他核心并发配置。
 - P7q 新增 virel_i64_N_name 全有符号参数与返回值绑定，跨对象分支校验符号签名。QEMU 验证有符号极值和越界。仍限整数和单 RX 段。
+- P7r 在无外部调用的叶函数内按循环权重跨块缓存一个局部变量到 x18，栈保留 GC 根。循环 TST 快速路径。benchmark 的 O2/O3 从 62506 降至 60631 个模拟计时单位，尚非通用图着色分配。
