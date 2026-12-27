@@ -80,7 +80,7 @@ final class RuntimeArm64 {
         HANDLER=STACK_TOP-48;LINE_CR_PENDING=STACK_TOP-8;
         HEAP_START=worker?STACK_TOP:user?STACK_TOP:0x42000000L;HEAP_END=worker?0x43600000L:user?0x80800000L:0x43000000L;
         BITMAP_START=HEAP_END;MARK_START=worker?0x43800000L:user?0x80a00000L:0x44000000L;MARK_END=MARK_START+0x800000;
-        this.hardware=Set.copyOf(hardware);this.optLevel=optLevel;this.optBudget=optBudget;
+        this.hardware=Set.copyOf(hardware);this.optLevel=optBudget==0?0:optLevel;this.optBudget=optBudget;
         if(bytes<1024||bytes>HEAP_END-HEAP_START||bytes%8!=0)throw new IllegalArgumentException("heap budget must be 1024..16777216 bytes, divisible by 8");
         heapEnd=HEAP_START+bytes;bitmapEnd=BITMAP_START+((bytes+511)/512)*8;
     }
@@ -260,7 +260,7 @@ final class RuntimeArm64 {
     // A fresh private array can be updated until a value read may publish
     // it. Keep the witness in the frame so paths, exceptions and loops agree.
     void initOwnership(String name,Ty t){
-        if(optLevel>=2&&(t.element!=null||t.mapValue!=null)){
+        if(optLevel>=2&&(t.element!=null||t.mapValue!=null||t==Ty.STRING)){
             if(!uniqueSlots.containsKey(name)){uniqueSlots.put(name,frameBytes);frameBytes+=8;}
             st(31,29,uniqueSlots.get(name));
         }
@@ -1282,11 +1282,40 @@ final class RuntimeArm64 {
     void print(Node n){Optional<Object> v=staticValue(n);if(v.isPresent()){text(v.get().toString());return;}printValue(expr(n),n);}
     void objectRuntime(){LibObjects.objectRuntime(this);}
     void callStatement(Node n){String name=a.path(n.children().get(0));if(name.equals("io.print")||name.equals("io.println")){if(n.children().size()!=2)throw error(n,"expected one argument");print(n.children().get(1));if(name.equals("io.println"))text("\r\n");return;}if(name.equals("hardware.halt")){if(n.children().size()!=1)throw error(n,"halt takes no arguments");branch("halt");return;}expr(n);}
+    // A literal suffix cannot call user code or publish the left operand.
+    // Commit only if the entire private tail fits. Otherwise use ordinary COW.
+    boolean appendLiteral(Node stmt,Node lhs,Node rhs){
+        String name=lhs.value();
+        Integer flag=uniqueSlots.get(name);
+        if(flag==null||types.get(name)!=Ty.STRING||!assigned.contains(name)||!optStep())return false;
+        Node suffix=rhs;
+        if(stmt.value().equals("=")){
+            if(!rhs.tag().equals("binary")||!rhs.value().equals("+"))return false;
+            Node left=rhs.children().getFirst();
+            if(!left.tag().equals("name")||!left.value().equals(name))return false;
+            suffix=rhs.children().getLast();
+        }else if(!stmt.value().equals("+="))return false;
+        if(!suffix.tag().equals("string")||suffix.value().length()>32)return false;
+        int[] cps=suffix.value().codePoints().toArray();
+        int bytes=cps.length*8;
+        String copy=fresh("append_copy"),done=fresh("append_done");
+        borrow(name,lhs);
+        ld(3,29,flag);zeroCmp(3);bc(EQ,copy);
+        ld(4,0,0);imm(5,8);madd(6,4,5,0);addi(6,6,8);
+        cmp(6,28);bc(NE,copy);
+        imm(7,heapEnd-bytes);cmp(28,7);bc(HI,copy);
+        for(int i=0;i<cps.length;i++){imm(3,cps[i]);st(3,28,i*8);}
+        addi(28,28,bytes);addi(4,4,cps.length);st(4,0,0);
+        subi(6,0,16);sub(7,28,6);st(7,6,0);branch(done);
+        label(copy);push(0);stringLiteral(suffix.value(),suffix);pop(1);call("string_concat");
+        label(done);bind(name,Ty.STRING,lhs);st(0,29,flag);
+        return true;
+    }
     void statement(Node n){switch(n.tag()){
         case "program","block"->{for(Node x:n.children())statement(x);}
-        case "assign"->{Node l=n.children().get(0),r=n.children().get(1);if(l.tag().equals("index")){indexAssign(n,l,r);break;}if(l.tag().equals("member")||l.tag().equals("supermember")){fieldAssign(n,l,r);break;}if(!l.tag().equals("name"))throw error(l,"assignment requires a local variable or array element");Ty t;if(n.value().equals("="))t=expr(r);else{Ty old=load(l.value(),l);push(0);Ty next=expr(r);pop(1);t=bop(n.value().substring(0,1),old,next,n);}bind(l.value(),t,l);
+        case "assign"->{Node l=n.children().get(0),r=n.children().get(1);if(l.tag().equals("index")){indexAssign(n,l,r);break;}if(l.tag().equals("member")||l.tag().equals("supermember")){fieldAssign(n,l,r);break;}if(!l.tag().equals("name"))throw error(l,"assignment requires a local variable or array element");if(appendLiteral(n,l,r))break;Ty t;if(n.value().equals("="))t=expr(r);else{Ty old=load(l.value(),l);push(0);Ty next=expr(r);pop(1);t=bop(n.value().substring(0,1),old,next,n);}bind(l.value(),t,l);
             if(uniqueSlots.containsKey(l.value())&&n.value().equals("=")&&
-               (r.tag().equals("array")||r.tag().equals("map")||
+               (r.tag().equals("string")||r.tag().equals("array")||r.tag().equals("map")||
                 r.tag().equals("call")&&"array.fill".equals(a.path(r.children().getFirst()))))
                 st(0,29,uniqueSlots.get(l.value()));}
         case "expression"->{Node x=n.children().get(0);if(x.tag().equals("call"))callStatement(x);

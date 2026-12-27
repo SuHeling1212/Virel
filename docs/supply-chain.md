@@ -18,3 +18,5 @@ tests/abi.sh uses a separate AArch64 GCC only to compile the test fixture. The c
     6e5a9be38121213dda42189a525db01aad4dc52194b577d7d73d659a5843ce6c
 
 Run with VIREL_CROSS_CC=aarch64-linux-gnu-gcc-14 ./tests/abi.sh. Normal compiler builds have no GCC requirement. Code supplied by --native-object runs with the kernel's privileges and can bypass all language checks. Only explicitly trusted and reviewed objects may be linked. Structural checks do not validate machine code or enforce resource access.
+
+O3 optionally invokes opt-19 from the compiler host PATH, or the executable named by VIREL_LLVM_OPT. Only use trusted host tools. Set VIREL_LLVM_OPT=off to avoid executing LLVM. The compiler checks the algebra of returned expressions independently. This does not sandbox the host executable. The acceptance workflow installs Ubuntu llvm-19 for differential tests.

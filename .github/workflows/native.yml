@@ -37,6 +37,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-arm llvm-19
           dpkg-query -W qemu-system-arm
           qemu-system-aarch64 --version
+          opt-19 --version
       - name: Real ARM64 boot and UART validation
         run: ./tests/qemu.sh
       - name: Real ARM64 hardware MMU permission and boot validation
@@ -46,6 +47,7 @@ jobs:
       - name: Multi-limb arithmetic and retained chains
         run: |
           python3 tests/digits.py
+          python3 tests/aliases.py
           python3 tests/pressure.py
       - name: Verify LLVM candidates and exact fallback
         run: python3 tests/optimizer.py

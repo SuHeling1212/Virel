@@ -346,3 +346,7 @@ Use `open lib.vir`, `files` and `use 1` to navigate documents. Lines start at 1.
 ## Incremental compiler session
 
 Run `./virelc --incremental main.vir -o build/main.elf` with the output directory already present. Send `build` on a separate line for each rebuild and `quit` to stop. Every request rechecks module paths, reads their contents and relinks. Unchanged modules reuse parsed syntax trees. If all input trees match the previous successful build, the session also reuses its generated image. A changed module triggers whole-program inference and code generation. This session uses the default runtime target options only. The last successful ELF remains on disk after a failed request. Check the response before using it.
+
+## Sustained ARM64 performance and standard library
+
+See [reproduction, results and kernel readiness](docs/performance-arm64.zh-CN.md) and the [standard library source map](stdlib/README.md). O3 can use LLVM 19 opt as a host-side polynomial optimizer. Set VIREL_LLVM_OPT to a trusted opt path or off. The compiler still emits its own ARM64 code. Timing results use emulated guest counter ticks.
