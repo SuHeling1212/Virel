@@ -83,3 +83,5 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/bitwise.sh
 
 ./tests/memory.sh
+
+./tests/hardware.sh

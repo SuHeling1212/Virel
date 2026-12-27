@@ -8,7 +8,9 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 check() {
     target=$1; source=$2; expected=$3
-    if [ "$#" -eq 4 ]; then
+    if [ "$#" -eq 5 ]; then
+        ./virelc --target "$target" "$source" -o "$TMP/kernel.elf" --heap-bytes "$4" --allow-hardware "$5"
+    elif [ "$#" -eq 4 ]; then
         ./virelc --target "$target" "$source" -o "$TMP/kernel.elf" --heap-bytes "$4"
     else
         ./virelc --target "$target" "$source" -o "$TMP/kernel.elf"
@@ -100,3 +102,9 @@ printf '%s\n' 'm=Memory.allocate(8); io.println(m.read(7,2))' > "$TMP/region-bou
 check arm64-virt-runtime "$TMP/region-bounds.vir" 'Virel trap: memory capability bounds, alignment or width violation'
 printf '%s\n' 'm=Memory.allocate(8); b=m; m.destroy(); io.println(b.read(0))' > "$TMP/region-stale.vir"
 check arm64-virt-runtime "$TMP/region-stale.vir" 'Virel trap: destroyed object reference'
+
+check arm64-virt-runtime examples/hardware/kernel.vir 'true\nUART { name: uart0, func read, func write }\nA\ntrue\nfalse\ntrue\nfalse\nHardwareRegister { name: CNTVCT_EL0, func read }\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue' 4096 uart0,counter
+printf '%s\n' 'u=device.get("uart0"); u.write(24,1)' > "$TMP/uart-denied.vir"
+check arm64-virt-runtime "$TMP/uart-denied.vir" 'Virel trap: hardware register access denied' 4096 uart0
+printf '%s\n' 'r=hardware.register("CNTVCT_EL0"); r.destroy(); r.read()' > "$TMP/register-stale.vir"
+check arm64-virt-runtime "$TMP/register-stale.vir" 'Virel trap: destroyed object reference' 4096 counter

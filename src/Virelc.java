@@ -238,14 +238,17 @@ public final class Virelc {
         static final long STACK_TOP=0x41000000L, STACK_BOTTOM=0x40f00000L, HEAP_START=0x42000000L, HEAP_END=0x43000000L;
         static final long BITMAP_START=0x43000000L, MARK_START=0x44000000L, MARK_END=0x44800000L;
         final long heapEnd,bitmapEnd;
+        final Set<String> hardware;
         RuntimeArm64(){this(HEAP_END-HEAP_START);}
-        RuntimeArm64(long bytes){
+        RuntimeArm64(long bytes){this(bytes,Set.of());}
+        RuntimeArm64(long bytes,Set<String> hardware){
+            this.hardware=Set.copyOf(hardware);
             if(bytes<1024||bytes>HEAP_END-HEAP_START||bytes%8!=0)throw new IllegalArgumentException("heap budget must be 1024..16777216 bytes, divisible by 8");
             heapEnd=HEAP_START+bytes;bitmapEnd=BITMAP_START+((bytes+511)/512)*8;
         }
         static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, GE=10, LT=11, GT=12, LE=13;
         static final class Ty {
-            static final Ty INT=new Ty("INT",null),BOOL=new Ty("BOOL",null),ARRAY=new Ty("ARRAY",null,INT),STRING=new Ty("STRING",null),MEMORY=new Ty("MemoryRegion",null),VOID=new Ty("VOID",null),UNKNOWN=new Ty("UNKNOWN",null);
+            static final Ty INT=new Ty("INT",null),BOOL=new Ty("BOOL",null),ARRAY=new Ty("ARRAY",null,INT),STRING=new Ty("STRING",null),MEMORY=new Ty("MemoryRegion",null),UART=new Ty("UART",null),REGISTER=new Ty("HardwareRegister",null),VOID=new Ty("VOID",null),UNKNOWN=new Ty("UNKNOWN",null);
             final String label;final Klass klass;final Ty element,mapValue;
             Ty(String l,Klass k){this(l,k,null);}
             Ty(String l,Klass k,Ty e){this(l,k,e,null);}
@@ -268,7 +271,7 @@ public final class Virelc {
             if(first==null)return next;if(first==Ty.UNKNOWN||next==Ty.UNKNOWN)return Ty.UNKNOWN;
             require(next,first,n);return first;
         }
-        String equalLabel(Ty t){if(t.mapValue!=null)return mapEqLabels.computeIfAbsent(t,k->fresh("map_eq"));return t.element==null||t.element==Ty.BOOL||t.element==Ty.MEMORY||t.element.klass!=null?"array_equal":arrayEqLabels.computeIfAbsent(t,k->fresh("typed_eq"));}
+        String equalLabel(Ty t){if(t.mapValue!=null)return mapEqLabels.computeIfAbsent(t,k->fresh("map_eq"));return t.element==null||t.element==Ty.BOOL||capability(t.element)||t.element.klass!=null?"array_equal":arrayEqLabels.computeIfAbsent(t,k->fresh("typed_eq"));}
         String arrayPrintLabel(Ty t){if(t.mapValue!=null)return mapPrintLabels.computeIfAbsent(t,k->fresh("map_print"));return t==Ty.ARRAY?"print_object_array":arrayPrintLabels.computeIfAbsent(t,k->fresh("typed_print"));}
         record Field(String name,Node initial,Ty type,int offset,boolean exported,Klass owner){}
         record Method(String name,String key,Function function,boolean exported){}
@@ -281,7 +284,8 @@ public final class Virelc {
         final Map<String,Klass> classes=new LinkedHashMap<>();Klass currentClass;
         static final Map<String,Integer> STRING_BUILTINS=Map.of("string",1,"string.length",1,"string.codePointAt",2,"string.fromCodePoint",1,"string.slice",3,"string.indexOf",2,"string.contains",2);
         static final Map<String,Integer> MAP_BUILTINS=Map.of("map.get",2,"map.put",3,"map.remove",2,"map.contains",2,"map.keys",1,"map.values",1,"map.merge",2,"map.empty",1);
-        static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize");
+        static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register");
+        static boolean capability(Ty t){return t==Ty.MEMORY||t==Ty.UART||t==Ty.REGISTER;}
         record Fix(int index,String label,int bits){}
         record Function(Node node,List<Node> params,Klass owner,boolean constructor){}
         record Signature(String name,List<Ty> args){Signature{args=List.copyOf(args);}}
@@ -415,7 +419,7 @@ public final class Virelc {
             for(int i=0;i<cases.size();i++){label(cases.get(i));stringLiteral(candidates.get(i).name,n);branch(done);}label(done);
         }
         Ty invokeMethod(Node n){
-            int count=n.children.size()-1;Ty receiver=expr(n.children.get(0));if(receiver==Ty.MEMORY)return capMethod(n,receiver);Klass k=klass(receiver,n);
+            int count=n.children.size()-1;Ty receiver=expr(n.children.get(0));if(capability(receiver))return capMethod(n,receiver);Klass k=klass(receiver,n);
             if(Set.of("destroy","exists","type").contains(n.value)){
                 if(count!=0)throw error(n,"object lifecycle method takes no arguments");
                 switch(n.value){
@@ -456,18 +460,31 @@ public final class Virelc {
             if(m==null)return Ty.VOID;Unit u=methodUnit(m,args,n);call(u.label);return u.result;
         }
         void capArity(Node n,String name,int count){
-            boolean ok=switch(name){case "Memory.allocate"->count==1||count==2;case "Memory.sizeOf"->count==1;case "Memory.pageSize"->count==0;default->false;};
+            boolean ok=switch(name){case "Memory.allocate"->count==1||count==2;case "Memory.sizeOf","device.get","hardware.register"->count==1;case "Memory.pageSize"->count==0;default->false;};
             if(!ok)throw error(n,"wrong argument count for "+name);
         }
         void checkKnown(Ty got,Ty expected,Node n){if(got!=Ty.UNKNOWN)require(got,expected,n);}
+        int deviceId(Node n,String name){
+            Node arg=n.children.get(1);
+            if(!arg.tag.equals("string"))throw error(n,"hardware capability name must be a literal");
+            int id=switch(name){
+                case "device.get"->arg.value.equals("uart0")?0:-1;
+                case "hardware.register"->switch(arg.value){case "CNTVCT_EL0"->1;case "CNTFRQ_EL0"->2;default->-1;};
+                default->-1;
+            };
+            if(id<0)throw error(n,"unknown or forbidden hardware capability "+arg.value);
+            if(!hardware.contains(id==0?"uart0":"counter"))throw error(n,"hardware capability requires explicit --allow-hardware permission");
+            return id;
+        }
         Ty capCallType(Node n,String name,List<Ty> args){
             capArity(n,name,args.size());
+            if(name.equals("device.get")||name.equals("hardware.register")){deviceId(n,name);return name.equals("device.get")?Ty.UART:Ty.REGISTER;}
             if(name.equals("Memory.allocate")){for(Ty t:args)checkKnown(t,Ty.INT,n);return Ty.MEMORY;}
             if(name.equals("Memory.sizeOf"))checkKnown(args.get(0),Ty.MEMORY,n);
             return Ty.INT;
         }
         Ty capCall(Node n,String name){
-            int count=n.children.size()-1;capArity(n,name,count);List<Ty> args=new ArrayList<>();
+            int count=n.children.size()-1;capArity(n,name,count);if(name.equals("device.get")||name.equals("hardware.register")){imm(0,deviceId(n,name));call("device_get");return name.equals("device.get")?Ty.UART:Ty.REGISTER;}List<Ty> args=new ArrayList<>();
             for(int i=1;i<n.children.size();i++){Ty t=expr(n.children.get(i));requireValue(t,n);args.add(t);push(0);}
             Ty result=capCallType(n,name,args);for(int i=count-1;i>=0;i--)pop(i);
             switch(name){
@@ -477,7 +494,14 @@ public final class Virelc {
             }return result;
         }
         Ty capMethodType(Node n,Ty recv,List<Ty> args){
-            int count=args.size();Ty ret=switch(n.value){
+            int count=args.size();
+            if(recv!=Ty.MEMORY){
+                Ty result=switch(n.value){case "destroy"->Ty.VOID;case "exists"->Ty.BOOL;case "type"->Ty.STRING;case "read"->Ty.INT;case "write"->{if(recv!=Ty.UART)throw error(n,"register is read only");yield Ty.VOID;}default->throw error(n,"unknown hardware method "+n.value);};
+                int expected=switch(n.value){case "read"->recv==Ty.UART?1:0;case "write"->2;default->0;};
+                if(count!=expected)throw error(n,"wrong argument count for hardware "+n.value);
+                for(Ty t:args)checkKnown(t,Ty.INT,n);return result;
+            }
+            Ty ret=switch(n.value){
                 case "destroy"->Ty.VOID;case "exists"->Ty.BOOL;case "type"->Ty.STRING;case "size","read"->Ty.INT;case "write"->Ty.VOID;
                 default->throw error(n,"unknown memory region method "+n.value);
             };
@@ -489,11 +513,12 @@ public final class Virelc {
             int count=n.children.size()-1;
             if(Set.of("destroy","exists","type").contains(n.value)){
                 Ty result=capMethodType(n,recv,List.of());if(count!=0)throw error(n,"lifecycle method takes no arguments");
-                switch(n.value){case "destroy"->st(31,0,0);case "exists"->{ld(0,0,0);zeroCmp(0);cset(0,NE);}case "type"->stringLiteral("MemoryRegion",n);}return result;
+                switch(n.value){case "destroy"->{if(recv==Ty.MEMORY)st(31,0,0);else call("device_destroy");}case "exists"->{ld(0,0,0);zeroCmp(0);cset(0,NE);}case "type"->stringLiteral(recv.label,n);}return result;
             }
             alive(0);push(0);List<Ty> args=new ArrayList<>();
             for(int i=1;i<n.children.size();i++){Ty t=expr(n.children.get(i));requireValue(t,n);args.add(t);push(0);}
             Ty result=capMethodType(n,recv,args);for(int i=count;i>=0;i--)pop(i);
+            if(recv!=Ty.MEMORY){call(recv==Ty.REGISTER?"register_read":n.value.equals("read")?"uart_read":"uart_write");return result;}
             switch(n.value){
                 case "size"->call("region_size");
                 case "read"->{if(count==1)imm(2,3);call("region_read");}
@@ -501,7 +526,7 @@ public final class Virelc {
             }return result;
         }
         Ty defaultFieldType(Node n){
-            if(n.tag.equals("call")&&a.path(n.children.get(0)).equals("Memory.allocate"))return Ty.MEMORY;
+            if(n.tag.equals("call")){String name=a.path(n.children.get(0));if(name.equals("Memory.allocate"))return Ty.MEMORY;if(name.equals("device.get")||name.equals("hardware.register")){capArity(n,name,n.children.size()-1);deviceId(n,name);return name.equals("device.get")?Ty.UART:Ty.REGISTER;}}
             if(n.tag.equals("new"))return namedClass(n).type;
             if(n.tag.equals("array")){Ty e=null;for(Node c:n.children)e=arrayElement(e,defaultFieldType(c),c);return arrayOf(e==null?Ty.INT:e,n);}
             if(n.tag.equals("map")){Ty v=null;for(Node pair:n.children){require(defaultFieldType(pair.children.get(0)),Ty.STRING,pair);v=arrayElement(v,defaultFieldType(pair.children.get(1)),pair);}return mapOf(v==null?Ty.INT:v,n);}
@@ -568,7 +593,7 @@ public final class Virelc {
             for(Klass d:deps)checkDefaultCycles(d,active,done);active.remove(k);done.add(k);
         }
         Node foldField(Node n){
-            if(n.tag.equals("call")&&a.path(n.children.get(0)).equals("Memory.allocate")){
+            if(n.tag.equals("call")&&Set.of("Memory.allocate","device.get","hardware.register").contains(a.path(n.children.get(0)))){
                 List<Node> children=new ArrayList<>();children.add(n.children.get(0));for(int i=1;i<n.children.size();i++)children.add(foldField(n.children.get(i)));return new Node("call","",n.at,children);
             }
             if(n.tag.equals("new"))return new Node("new",n.value,n.at,n.children.stream().map(this::foldField).toList());
@@ -780,7 +805,7 @@ public final class Virelc {
             Ty methodType(Node n){
                 Ty recv=expression(n.children.get(0));List<Ty> args=new ArrayList<>();args.add(recv);
                 for(int i=1;i<n.children.size();i++)args.add(expression(n.children.get(i)));
-                if(recv==Ty.UNKNOWN)return Ty.UNKNOWN;if(recv==Ty.MEMORY)return capMethodType(n,recv,args.subList(1,args.size()));Klass k=klass(recv,n);int count=args.size()-1;
+                if(recv==Ty.UNKNOWN)return Ty.UNKNOWN;if(capability(recv))return capMethodType(n,recv,args.subList(1,args.size()));Klass k=klass(recv,n);int count=args.size()-1;
                 if(Set.of("destroy","exists","type").contains(n.value)){
                     if(count!=0)throw error(n,"object lifecycle method takes no arguments");
                     return switch(n.value){case "destroy"->Ty.VOID;case "exists"->Ty.BOOL;default->Ty.STRING;};
@@ -840,7 +865,7 @@ public final class Virelc {
                 else if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");}
                 else if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
                 else if(MAP_BUILTINS.containsKey(name)){if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
-                else if(CAP_BUILTINS.contains(name))capArity(n,name,count);
+                else if(CAP_BUILTINS.contains(name)){capArity(n,name,count);if(name.equals("device.get")||name.equals("hardware.register"))deviceId(n,name);}
                 else if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
                 for(int i=1;i<n.children.size();i++)shapeCheck(n.children.get(i));return;
             }
@@ -864,6 +889,7 @@ public final class Virelc {
             requireValue(t,n);
             if(t==Ty.INT)call("printnum");else if(t==Ty.ARRAY)call("printarray");else if(t.element!=null||t.mapValue!=null){imm(1,8);imm(2,0);call(arrayPrintLabel(t));}else if(t==Ty.STRING)call("printstring");
             else if(t==Ty.MEMORY)call("print_region");
+            else if(t==Ty.UART||t==Ty.REGISTER)call("print_device");
             else if(t.klass!=null){imm(1,8);imm(2,0);call(t.klass.printLabel);}
             else{String no=fresh("false"),done=fresh("boolend");zeroCmp(0);bc(EQ,no);text("true");branch(done);label(no);text("false");label(done);}
         }
@@ -1416,11 +1442,33 @@ public final class Virelc {
             label("print_region");alive(0);push(30);push(19);mov(19,0);text("MemoryRegion { size: ");ld(0,19,8);call("num_encode");call("printnum");text(", func read, func write, func size }");pop(19);pop(30);emit(0xd65f03c0);
             label("region_trap");text("Virel trap: memory capability bounds, alignment or width violation\r\n");branch("halt");
         }
+        void hardwareRuntime(){
+            // Three permanent GC roots reserved at stack top. A destroyed object
+            // remains invalid even if the corresponding hardware is rediscovered.
+            label("device_get");push(30);push(19);push(20);mov(19,0);
+            imm(20,STACK_TOP-32);imm(3,8);madd(20,19,3,20);ld(0,20,0);zeroCmp(0);bc(EQ,"device_create");ld(3,0,0);zeroCmp(3);bc(NE,"device_return");
+            label("device_create");imm(0,1);call("alloc_array");imm(3,1);st(3,0,0);st(19,0,8);st(0,20,0);
+            label("device_return");pop(20);pop(19);pop(30);emit(0xd65f03c0);
+            label("device_destroy");st(31,0,0);ld(3,0,8);imm(4,STACK_TOP-32);imm(5,8);madd(4,3,5,4);ld(5,4,0);cmp(5,0);bc(NE,"device_destroy_done");st(31,4,0);label("device_destroy_done");imm(0,0);emit(0xd65f03c0);
+
+            // UARTFR is the only readable MMIO register in this capability.
+            // UARTDR is write-only with an unsigned byte value and FIFO polling.
+            label("uart_read");push(30);push(19);mov(19,0);mov(0,1);call("cap_index");imm(3,24);cmp(0,3);bc(NE,"hardware_trap");alive(19);imm(9,Arm64.UART);emit(0xd5033fbf);a.load32(0,9,24);emit(0xd5033fbf);call("cap_uencode");pop(19);pop(30);emit(0xd65f03c0);
+            label("uart_write");push(30);push(19);push(20);mov(19,0);mov(20,2);mov(0,1);call("cap_index");zeroCmp(0);bc(NE,"hardware_trap");mov(0,20);call("cap_u64");imm(3,255);cmp(0,3);bc(HI,"hardware_trap");alive(19);emit(0xd5033fbf);call("putc");emit(0xd5033fbf);imm(0,0);pop(20);pop(19);pop(30);emit(0xd65f03c0);
+            label("register_read");alive(0);ld(3,0,8);imm(4,1);cmp(3,4);bc(EQ,"register_counter");emit(0xd53be000);branch("register_value");
+            label("register_counter");emit(0xd5033fdf);emit(0xd53be040);
+            label("register_value");branch("cap_uencode");
+            label("print_device");alive(0);push(30);ld(3,0,8);zeroCmp(3);bc(EQ,"print_uart");imm(4,1);cmp(3,4);bc(EQ,"print_counter");text("HardwareRegister { name: CNTFRQ_EL0, func read }");branch("print_device_done");
+            label("print_counter");text("HardwareRegister { name: CNTVCT_EL0, func read }");branch("print_device_done");
+            label("print_uart");text("UART { name: uart0, func read, func write }");
+            label("print_device_done");pop(30);emit(0xd65f03c0);
+            label("hardware_trap");text("Virel trap: hardware register access denied\r\n");branch("halt");
+        }
         void runtime(){
             label("putc");imm(9,Arm64.UART);a.load32(10,9,0x18);emit(0x37000000|(5<<19)|((-1&0x3fff)<<5)|10);a.store32(0,9,0);emit(0xd65f03c0);
             // Signed decimal formatting, unsigned absolute magnitude; handles Long.MIN_VALUE.
             label("printnum");imm(1,1);andReg(2,0,1);zeroCmp(2);bc(EQ,"print_big_num");emit(0x9341fc00);label("print_raw");mov(15,30);mov(4,0);String nonneg=fresh("nonnegative"),digit=fresh("digit"),output=fresh("digitout"),next=fresh("nextdigit"),done=fresh("numdone");zeroCmp(4);bc(GE,nonneg);emit(0xcb0403e4);imm(0,'-');call("putc");label(nonneg);imm(5,1_000_000_000_000_000_000L);imm(7,0);imm(8,10);label(digit);emit(0x9ac50886);emit(0x9b0590c4);zeroCmp(6);bc(NE,output);zeroCmp(7);bc(NE,output);imm(0,1);cmp(5,0);bc(NE,next);label(output);addi(0,6,'0');call("putc");imm(7,1);label(next);emit(0x9ac808a5);zeroCmp(5);bc(EQ,done);branch(digit);label(done);mov(30,15);emit(0xd65f03c0);
-            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();
+            arrayRuntime();stringRuntime();objectRuntime();mapRuntime();typedArrayRuntime();typedMapRuntime();numberRuntime();memoryRuntime();hardwareRuntime();
             label("trap");text("Virel trap: integer, division or stack safety violation\r\n");branch("halt");label("halt");emit(0xd503205f);branch("halt");
         }
         byte[] image(Node program){
@@ -1428,7 +1476,7 @@ public final class Virelc {
             registerClasses(program);
             for(Function f:functions.values())shapeCheck(f.node.children.get(f.node.children.size()-1));
             infer(program);
-            imm(16,STACK_TOP);mov(31,16);imm(28,HEAP_START);imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);
+            imm(16,STACK_TOP-32);mov(31,16);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);imm(0,Arm64.UART);a.writeReg(0x30,0);a.writeReg(0x44,0x7ff);a.writeReg(0x24,13);a.writeReg(0x28,1);a.writeReg(0x2c,0x70);a.writeReg(0x30,0x301);
             reset(null);prologue();for(Node raw:program.children){Node n=raw.tag.equals("visibility")?raw.children.get(0):raw;if(!Set.of("func","const","class").contains(n.tag))statement(n);}branch("halt");for(Unit u:units.values())function(u);runtime();resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
         }
     }
@@ -1610,8 +1658,8 @@ public final class Virelc {
         System.out.println("P1: 15 parser/lexer cases passed");
         Arm64.tests();
     }
-    static void usage(){System.err.println("Usage: virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf> [--heap-bytes N]; virelc --self-test");}
+    static void usage(){System.err.println("Usage: virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf> [--heap-bytes N] [--allow-hardware uart0,counter]; virelc --self-test");}
     public static void main(String[] args)throws Exception{
-        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if((args.length==5||args.length==7)&&args[0].equals("--target")&&(args[1].equals("arm64-virt")||args[1].equals("arm64-virt-runtime"))&&args[3].equals("-o")){Path entry=Path.of(args[2]);long heap=RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START;if(args.length==7){if(!args[1].equals("arm64-virt-runtime")||!args[5].equals("--heap-bytes")){usage();System.exit(2);}try{heap=Long.parseLong(args[6]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid heap budget");}if(heap<1024||heap>RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START||heap%8!=0)throw new Diagnostic(1,1,"heap budget must be 1024..16777216 bytes, divisible by 8");}byte[] output=Arm64.elf(args[1].equals("arm64-virt-runtime")?new RuntimeArm64(heap).image(new Modules(entry).link(entry)):new Arm64().image(parse(Files.readString(entry,StandardCharsets.UTF_8))));Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((e.located?"":args.length>2&&args[0].equals("--target")?args[2]+":":args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
+        try {if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}if((args.length>=5&&args.length%2==1)&&args[0].equals("--target")&&(args[1].equals("arm64-virt")||args[1].equals("arm64-virt-runtime"))&&args[3].equals("-o")){Path entry=Path.of(args[2]);long heap=RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START;Set<String> hardware=new HashSet<>(),seen=new HashSet<>();for(int i=5;i<args.length;i+=2){if(!args[1].equals("arm64-virt-runtime")||!seen.add(args[i]))throw new Diagnostic(1,1,"invalid runtime option");switch(args[i]){case "--heap-bytes"->{try{heap=Long.parseLong(args[i+1]);}catch(NumberFormatException e){throw new Diagnostic(1,1,"invalid heap budget");}if(heap<1024||heap>RuntimeArm64.HEAP_END-RuntimeArm64.HEAP_START||heap%8!=0)throw new Diagnostic(1,1,"heap budget must be 1024..16777216 bytes, divisible by 8");}case "--allow-hardware"->{for(String cap:args[i+1].split(",",-1)){if(!Set.of("uart0","counter").contains(cap)||!hardware.add(cap))throw new Diagnostic(1,1,"unknown or duplicate hardware permission "+cap);}}default->throw new Diagnostic(1,1,"unknown runtime option "+args[i]);}}byte[] output=Arm64.elf(args[1].equals("arm64-virt-runtime")?new RuntimeArm64(heap,hardware).image(new Modules(entry).link(entry)):new Arm64().image(parse(Files.readString(entry,StandardCharsets.UTF_8))));Files.write(Path.of(args[4]),output);System.out.println("AArch64 ELF: "+args[4]+" ("+output.length+" bytes)");return;}if(args.length!=2){usage();System.exit(2);}String s=Files.readString(Path.of(args[1]),StandardCharsets.UTF_8);switch(args[0]){case "--tokens"->new Lexer(s).run().forEach(System.out::println);case "--ast"->System.out.print(parse(s).dump());case "--parse"->{parse(s);System.out.println("Syntax OK: "+args[1]);}default->{usage();System.exit(2);}}}catch(Diagnostic e){System.err.println((e.located?"":args.length>2&&args[0].equals("--target")?args[2]+":":args.length>1?args[1]+":":"")+e.getMessage());System.exit(1);}
     }
 }

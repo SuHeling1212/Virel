@@ -145,3 +145,19 @@ Lexer → Parser → AST → 类型/语义与作用域 → DAG/CFG → 影响范
 ### v0.1 有界内存区域对象（P3j）
 
 `Memory.allocate(size[, alignment])` 申请独立清零字节区域，返回隐藏地址的 MemoryRegion 对象；默认 8 字节对齐，显式为 1..4096 的 2 的次幂。大小可以为零（不可读写）。`region.read(offset[, width])`、`region.write(offset,value)` 或 `region.write(offset,width,value)` 使用 1/2/4/8 字节小端无符号值，缺省 1 字节；逐字节实现允许非对齐的访问，但全部范围、位宽、整数值区间检查必须在读写前完成，避免越界及偏移溢出。完整 64 位无符号值属于普通精确 number。size()/Memory.sizeOf(region) 为字节数，Memory.pageSize() 返回目标规划的 4096 字节页粒度。区域对象共享引用，destroy 使所有旧引用失效，exists/type 元数据继续可读；不可达后由自动回收复用。打印真实大小及函数名称，不显示地址。可在类字段及集合中持有独立的区域引用。当前是单地址空间的受约束内存访问，不是进程级 MMU、通用物理地址映射或 DMA 管理器。
+
+### P3k 当前设备与寄存器能力
+
+裸机 ARM64 virt runtime 编译器提供可审计的静态许可选项 `--allow-hardware uart0,counter`，默认禁止获取设备及系统寄存器对象。许可按设备类别启用，名称必须是字符串字面量；未知名称、任意地址及未授权寄存器在编译期拒绝。
+
+| 调用 | 当前行为 |
+|---|---|
+| `device.get("uart0")` | 获取 PL011 UART 对象，需 uart0 许可 |
+| `uart.read(24)` | 以 32 位读取 UARTFR 标志寄存器，返回无符号 number |
+| `uart.write(0, value)` | 检查 0..255，等待发送 FIFO 可用，写 UARTDR |
+| `hardware.register("CNTVCT_EL0").read()` | 读取虚拟计数器，需 counter 许可 |
+| `hardware.register("CNTFRQ_EL0").read()` | 读取计数频率，需 counter 许可 |
+
+MMIO 偏移和数据错误触发运行期 trap，系统寄存器写入被拒绝。MMIO 以 DMB SY 保序，计数器读取前使用 ISB。每个活动设备或寄存器共享唯一软件对象，`.destroy()` 注销并使所有旧引用失效，不重置物理设备；重新取得对象得到新身份。对旧引用重复销毁不影响新身份。`.exists()`、`.type()`、身份比较、类字段及同质集合均沿用对象规则。打印输出设备名称和方法名，不输出隐藏地址或读取有副作用的硬件状态。
+
+此阶段平台仅 QEMU virt PL011 和 ARM64 通用计数器。许可属于整个编译产物的静态配置，尚无进程级权限传递、通用 MMIO 映射、设备树、DMA、硬件异常及中断处理、MMU 和实际设备驱动。普通 io 输出由运行库提供，无需申请驱动许可。

@@ -90,6 +90,9 @@ def trace(path):
             if w&0x400: l,r=signed(l),signed(r);q=(abs(l)//abs(r))*(-1 if (l<0) != (r<0) else 1) if r else 0
             else: q=l//r if r else 0
             write(rd,q)
+        elif w in (0xd5033fbf,0xd5033fdf): pass # DMB SY / ISB
+        elif w==0xd53be000: write(rd,62500000) # CNTFRQ_EL0
+        elif w==0xd53be040: write(rd,_) # monotonic model counter
         elif w==0xd503205f: break # WFE in terminal loop
         else: raise AssertionError(f'unimplemented instruction {w:08x} at {oldpc:016x}')
     else: raise AssertionError('instruction budget exhausted')
