@@ -171,3 +171,4 @@ if [ "${VIREL_QEMU_MMU:-off}" = on ]; then
     ./tests/exact_mod.sh
     ./tests/mod_loop.sh
 fi
+./tests/cow.sh

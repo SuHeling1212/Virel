@@ -244,18 +244,44 @@ final class RuntimeArm64 {
     void zeroCmp(int r){emit(0xf100001f|(r<<5));} void cset(int d,int condition){emit(0x9a9f07e0|((condition^1)<<12)|d);}
     void checkStack(){imm(16,STACK_BOTTOM+(timer()?2048:0));mov(17,31);cmp(17,16);bc(LO,"trap");}
     void push(int r){subi(31,31,16);checkStack();st(r,31,0);} void pop(int r){ld(r,31,0);addi(31,31,16);}
-    void prologue(){subi(31,31,16);checkStack();st(29,31,0);st(30,31,8);subi(31,31,FRAME);checkStack();mov(29,31);}
-    void epilogue(){mov(31,29);addi(31,31,FRAME);ld(29,31,0);ld(30,31,8);addi(31,31,16);emit(0xd65f03c0);}
+    int framePatch,frameBytes;
+    final Map<String,Integer> uniqueSlots=new HashMap<>();
+    final Map<Integer,Integer> incoming=new HashMap<>();
+    void prologue(){
+        frameBytes=0;incoming.clear();uniqueSlots.clear();
+        subi(31,31,16);checkStack();st(29,31,0);st(30,31,8);
+        framePatch=a.code.size();subi(31,31,0);checkStack();mov(29,31);
+    }
+    int finishFrame(){
+        int size=(frameBytes+15)&~15;
+        a.code.set(framePatch,a.code.get(framePatch)|(size<<10));
+        incoming.forEach((pos,arg)->a.code.set(pos,a.code.get(pos)|((size/8+2+arg)<<10)));
+        return size;
+    }
+    void epilogue(){mov(31,29);addi(31,31,finishFrame());ld(29,31,0);ld(30,31,8);addi(31,31,16);emit(0xd65f03c0);}
     Diagnostic error(Node n,String msg){return new Diagnostic(n.at(),msg);}
     boolean subtype(Klass child,Klass parent){for(Klass k=child;k!=null;k=k.base)if(k==parent)return true;return false;}
     boolean assignable(Ty got,Ty expected){return got==expected||(got.functionKey!=null&&expected.functionKey!=null&&!captures.containsKey(got)&&!captures.containsKey(expected)&&targets(expected).containsAll(targets(got)))||(got==Ty.NULL&&expected.klass!=null)||(got.klass!=null&&expected.klass!=null&&subtype(got.klass,expected.klass));}
     void require(Ty got,Ty expected,Node n){if(!assignable(got,expected))throw error(n,"expected "+expected+", found "+got);}
     void requireValue(Ty t,Node n){if(t==Ty.VOID||t==Ty.UNKNOWN)throw error(n,"expression does not produce a resolved value");}
-    int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=slots.size()*8;slots.put(name,next);return next;}
+    int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=frameBytes;frameBytes+=8;slots.put(name,next);return next;}
     void reset(String ret){expectedReturn=null;currentClass=null;slots=new LinkedHashMap<>();types=new LinkedHashMap<>();assigned=new LinkedHashSet<>();returnLabel=ret;loops.clear();}
     String hotLocal;
-    void bind(String name,Ty t,Node n){if(name.equals("this"))throw error(n,"cannot rebind this");requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&!assignable(t,prev))throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));if(name.equals(hotLocal))mov(18,0);assigned.add(name);}
-    Ty load(String name,Node n){if(!assigned.contains(name))throw error(n,"variable not definitely assigned: "+name);if(name.equals(hotLocal))mov(0,18);else ld(0,29,slot(name,n));return types.get(name);}
+    void bind(String name,Ty t,Node n){if(name.equals("this"))throw error(n,"cannot rebind this");requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&!assignable(t,prev))throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));initOwnership(name,t);if(name.equals(hotLocal))mov(18,0);assigned.add(name);}
+    // A fresh private array can be updated until a value read may publish
+    // it. Keep the witness in the frame so paths, exceptions and loops agree.
+    void initOwnership(String name,Ty t){
+        if(optLevel>=2&&t.element!=null){
+            if(!uniqueSlots.containsKey(name)){uniqueSlots.put(name,frameBytes);frameBytes+=8;}
+            st(31,29,uniqueSlots.get(name));
+        }
+    }
+    Ty load(String name,Node n){
+        Integer flag=uniqueSlots.get(name);
+        if(flag!=null)st(31,29,flag);
+        return borrow(name,n);
+    }
+    Ty borrow(String name,Node n){if(!assigned.contains(name))throw error(n,"variable not definitely assigned: "+name);if(name.equals(hotLocal))mov(0,18);else ld(0,29,slot(name,n));return types.get(name);}
     void numberLiteral(long x){if(x>=-(1L<<62)&&x<(1L<<62))imm(0,(x<<1)|1);else{imm(0,x);call("num_encode");}}
     void numberLiteral(BigInteger x,Node n){
         try{numberLiteral(x.longValueExact());return;}catch(ArithmeticException ignored){}
@@ -652,7 +678,9 @@ final class RuntimeArm64 {
         return mapOf(value==null?Ty.INT:value,n);
     }
     Ty index(Node n){
-        Ty base=expr(n.children().get(0));Ty element=indexType(base,n);push(0);
+        Node owner=n.children().getFirst();
+        Ty base=owner.tag().equals("name")&&uniqueSlots.containsKey(owner.value())?borrow(owner.value(),owner):expr(owner);
+        Ty element=indexType(base,n);push(0);
         require(expr(n.children().get(1)),base.mapValue==null?Ty.INT:Ty.STRING,n);if(base.mapValue==null)call("num_index");mov(1,0);pop(0);call(base.mapValue==null?"array_get":"map_get");if(base==Ty.STRING)call("string_from_cp");return element;
     }
     void indexAssign(Node n,Node l,Node r){
@@ -660,7 +688,7 @@ final class RuntimeArm64 {
         while(root.tag().equals("index")){indices.add(root.children().get(1));root=root.children().get(0);}
         Collections.reverse(indices);
         Ty initial;Field f=null;
-        if(root.tag().equals("name"))initial=load(root.value(),root);
+        if(root.tag().equals("name"))initial=borrow(root.value(),root);
         else if(root.tag().equals("member")||root.tag().equals("supermember")){
             Klass k=klass(expr(root.children().get(0)),root);f=field(fieldClass(root,k,currentClass),root.value(),currentClass,root);alive(0);push(0);ld(0,0,f.offset);initial=f.type;
         }else throw error(l,"collection mutation requires a variable or object field");
@@ -676,8 +704,19 @@ final class RuntimeArm64 {
         if(n.value().equals("="))actual=expr(r);
         else{push(0);Ty rhs=expr(r);pop(1);actual=bop(n.value().substring(0,1),leaf,rhs,n);}
         require(actual,leaf,n);
-        for(int i=indices.size()-1;i>=0;i--){mov(2,0);pop(1);pop(0);call(containers.get(i).mapValue==null?"array_set":"map_put");}
+        Integer flag=f==null?uniqueSlots.get(root.value()):null;
+        for(int i=indices.size()-1;i>=0;i--){
+            mov(2,0);pop(1);pop(0);
+            if(i==0&&flag!=null){
+                // The index and RHS may themselves publish the original.
+                String copy=fresh("detach"),done=fresh("stored");
+                ld(3,29,flag);zeroCmp(3);bc(EQ,copy);
+                imm(3,8);madd(3,1,3,0);st(2,3,8);branch(done);
+                label(copy);call("array_set");label(done);
+            }else call(containers.get(i).mapValue==null?"array_set":"map_put");
+        }
         if(f!=null){pop(1);alive(1);st(0,1,f.offset);}else bind(root.value(),initial,root);
+        if(flag!=null)st(0,29,flag);
     }
     void foreach(Node n){
         if(consts.containsKey(n.value()))throw error(n,"foreach binding collides with constant");
@@ -1272,7 +1311,9 @@ final class RuntimeArm64 {
     void callStatement(Node n){String name=a.path(n.children().get(0));if(name.equals("io.print")||name.equals("io.println")){if(n.children().size()!=2)throw error(n,"expected one argument");print(n.children().get(1));if(name.equals("io.println"))text("\r\n");return;}if(name.equals("hardware.halt")){if(n.children().size()!=1)throw error(n,"halt takes no arguments");branch("halt");return;}expr(n);}
     void statement(Node n){switch(n.tag()){
         case "program","block"->{for(Node x:n.children())statement(x);}
-        case "assign"->{Node l=n.children().get(0),r=n.children().get(1);if(l.tag().equals("index")){indexAssign(n,l,r);break;}if(l.tag().equals("member")||l.tag().equals("supermember")){fieldAssign(n,l,r);break;}if(!l.tag().equals("name"))throw error(l,"assignment requires a local variable or array element");Ty t;if(n.value().equals("="))t=expr(r);else{Ty old=load(l.value(),l);push(0);Ty next=expr(r);pop(1);t=bop(n.value().substring(0,1),old,next,n);}bind(l.value(),t,l);}
+        case "assign"->{Node l=n.children().get(0),r=n.children().get(1);if(l.tag().equals("index")){indexAssign(n,l,r);break;}if(l.tag().equals("member")||l.tag().equals("supermember")){fieldAssign(n,l,r);break;}if(!l.tag().equals("name"))throw error(l,"assignment requires a local variable or array element");Ty t;if(n.value().equals("="))t=expr(r);else{Ty old=load(l.value(),l);push(0);Ty next=expr(r);pop(1);t=bop(n.value().substring(0,1),old,next,n);}bind(l.value(),t,l);
+            if(uniqueSlots.containsKey(l.value())&&r.tag().equals("call")&&"array.fill".equals(a.path(r.children().getFirst())))
+                st(0,29,uniqueSlots.get(l.value()));}
         case "expression"->{Node x=n.children().get(0);if(x.tag().equals("call"))callStatement(x);
             else if(optLevel>=1&&x.tag().equals("postfix")&&x.children().getFirst().tag().equals("name"))
                 unary(new Node("unary",x.value(),x.at(),x.children()));
@@ -1294,7 +1335,7 @@ final class RuntimeArm64 {
         if(u.result!=Ty.VOID&&!returns(body))throw error(f.node,"function lacks explicit value return on all paths");
         String ret=fresh("ret");reset(ret);expectedReturn=u.result;currentClass=f.owner;label(u.label);prologue();
         hotLocal=optLevel>=2&&f.owner==null?new HotLocal(this).pick(body):null;
-        for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8)ld(9,29,FRAME+16+(i-8)*8);st(i<8?i:9,29,slot(p.value(),p));if(p.value().equals(hotLocal))mov(18,i<8?i:9);}
+        for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8){incoming.put(a.code.size(),i-8);ld(9,29,0);}st(i<8?i:9,29,slot(p.value(),p));initOwnership(p.value(),u.args.get(i));if(p.value().equals(hotLocal))mov(18,i<8?i:9);}
         statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);epilogue();hotLocal=null;
     }
     // A block has [byte size, allocation state, payload...].
@@ -2126,6 +2167,6 @@ final class RuntimeArm64 {
         imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);if(!user&&!worker)VirtBoard.console(a);
         if(timer()&&!mmuEnabled)throw error(program,"timer requires --mmu on");
         if(mmuEnabled){call("mmu_enable");mmuProbe();if(timer())call("irq_init");}
-        reset(null);prologue();for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(!Set.of("func","const","class").contains(n.tag()))statement(n);}branch("halt");for(Unit u:units.values())function(u);runtime();if(nativeObject!=null)nativeObject.emit(this);resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
+        reset(null);prologue();for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(!Set.of("func","const","class").contains(n.tag()))statement(n);}finishFrame();branch("halt");for(Unit u:units.values())function(u);runtime();if(nativeObject!=null)nativeObject.emit(this);resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();
     }
 }

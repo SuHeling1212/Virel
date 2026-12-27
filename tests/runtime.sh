@@ -36,7 +36,7 @@ checktrap() {
   python3 tests/check_elf.py "$TMP/trap.elf" 'Virel trap: integer, division or stack safety violation'
 }
 checktrap 'x=1; io.println(x/0)'
-checktrap 'func recurse(n) { if n<0 { return 0 }; return recurse(n+1) }; io.println(recurse(0))'
+VIREL_TRACE_STEPS=8000000 checktrap 'func recurse(n) { if n<0 { return 0 }; return recurse(n+1) }; io.println(recurse(0))'
 reject() {
   printf '%s\n' "$1" > "$TMP/bad.vir"
   rm -f "$TMP/bad.elf"
