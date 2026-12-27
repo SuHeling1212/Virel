@@ -272,7 +272,7 @@ final class RuntimeArm64 {
     // A fresh private array can be updated until a value read may publish
     // it. Keep the witness in the frame so paths, exceptions and loops agree.
     void initOwnership(String name,Ty t){
-        if(optLevel>=2&&t.element!=null){
+        if(optLevel>=2&&(t.element!=null||t.mapValue!=null)){
             if(!uniqueSlots.containsKey(name)){uniqueSlots.put(name,frameBytes);frameBytes+=8;}
             st(31,29,uniqueSlots.get(name));
         }
@@ -727,7 +727,9 @@ final class RuntimeArm64 {
         Integer flag=f==null?uniqueSlots.get(root.value()):null;
         for(int i=indices.size()-1;i>=0;i--){
             mov(2,0);pop(1);pop(0);
-            if(i==0&&flag!=null){
+            if(i==0&&flag!=null&&initial.mapValue!=null){
+                ld(3,29,flag);call("map_put_owned");
+            }else if(i==0&&flag!=null){
                 // The index and RHS may themselves publish the original.
                 String copy=fresh("detach"),done=fresh("stored");
                 ld(3,29,flag);zeroCmp(3);bc(EQ,copy);
@@ -1332,7 +1334,9 @@ final class RuntimeArm64 {
     void statement(Node n){switch(n.tag()){
         case "program","block"->{for(Node x:n.children())statement(x);}
         case "assign"->{Node l=n.children().get(0),r=n.children().get(1);if(l.tag().equals("index")){indexAssign(n,l,r);break;}if(l.tag().equals("member")||l.tag().equals("supermember")){fieldAssign(n,l,r);break;}if(!l.tag().equals("name"))throw error(l,"assignment requires a local variable or array element");Ty t;if(n.value().equals("="))t=expr(r);else{Ty old=load(l.value(),l);push(0);Ty next=expr(r);pop(1);t=bop(n.value().substring(0,1),old,next,n);}bind(l.value(),t,l);
-            if(uniqueSlots.containsKey(l.value())&&r.tag().equals("call")&&"array.fill".equals(a.path(r.children().getFirst())))
+            if(uniqueSlots.containsKey(l.value())&&n.value().equals("=")&&
+               (r.tag().equals("array")||r.tag().equals("map")||
+                r.tag().equals("call")&&"array.fill".equals(a.path(r.children().getFirst()))))
                 st(0,29,uniqueSlots.get(l.value()));}
         case "expression"->{Node x=n.children().get(0);if(x.tag().equals("call"))callStatement(x);
             else if(optLevel>=1&&x.tag().equals("postfix")&&x.children().getFirst().tag().equals("name"))
@@ -1378,6 +1382,12 @@ final class RuntimeArm64 {
         imm(1,BITMAP_START);imm(5,8);madd(3,3,5,1);imm(5,1);lslv(4,5,4);
     }
     void heapRuntime(){
+        // Uninitialized payload is legal only for full overwrites with no
+        // intervening call, trap or safepoint. Slow allocations still clear slack.
+        label("alloc_overwrite");
+        imm(3,(heapEnd-HEAP_START)/8-3);cmp(0,3);bc(HI,"memory_trap");
+        imm(3,8);madd(4,0,3,28);addi(4,4,24);imm(5,heapEnd);cmp(4,5);bc(HI,"alloc_slow");
+        sub(3,4,28);st(3,28,0);imm(3,1);st(3,28,8);st(0,28,16);addi(0,28,16);mov(28,4);emit(0xd65f03c0);
         label("alloc_array");
         // Fast bump path, preserving caller registers except documented scratch x3..x5.
         imm(3,(heapEnd-HEAP_START)/8-3);cmp(0,3);bc(HI,"memory_trap");
@@ -1449,11 +1459,11 @@ final class RuntimeArm64 {
     void arrayRuntime(){
         heapRuntime();
         label("array_get");ld(2,0,0);cmp(1,2);bc(HS,"memory_trap");imm(3,8);madd(0,1,3,0);ld(0,0,8);emit(0xd65f03c0);
-        label("array_fill");mov(10,1);mov(11,30);call("alloc_array");ld(3,0,0);addi(4,0,8);
+        label("array_fill");mov(10,1);mov(11,30);call("alloc_overwrite");ld(3,0,0);addi(4,0,8);
         if(neon)new NeonLoop(this).bulk(true);
         label("fill_loop");zeroCmp(3);bc(EQ,"fill_done");st(10,4,0);addi(4,4,8);subi(3,3,1);branch("fill_loop");label("fill_done");mov(30,11);emit(0xd65f03c0);
         // Bounds check original index, copy immutable value, update the fresh allocation.
-        label("array_set");ld(3,0,0);cmp(1,3);bc(HS,"memory_trap");mov(10,0);mov(11,30);mov(12,1);mov(13,2);mov(0,3);call("alloc_array");
+        label("array_set");ld(3,0,0);cmp(1,3);bc(HS,"memory_trap");mov(10,0);mov(11,30);mov(12,1);mov(13,2);mov(0,3);call("alloc_overwrite");
         ld(3,0,0);addi(4,10,8);addi(5,0,8);
         if(neon)new NeonLoop(this).bulk(false);
         label("copy_loop");zeroCmp(3);bc(EQ,"copy_done");ld(6,4,0);st(6,5,0);addi(4,4,8);addi(5,5,8);subi(3,3,1);branch("copy_loop");
@@ -1500,16 +1510,24 @@ final class RuntimeArm64 {
     // A map stores the word count followed by alternating string keys and values.
     // Insertion order is preserved, lookup uses immutable string content.
     void mapRuntime(){
-        label("map_find");push(30);push(19);push(20);push(21);push(22);
-        mov(19,0);mov(20,1);ld(21,19,0);imm(22,0);addi(19,19,8);
-        label("map_find_loop");cmp(22,21);bc(HS,"map_find_none");ld(0,19,0);mov(1,20);call("array_equal");zeroCmp(0);bc(NE,"map_find_yes");addi(22,22,2);addi(19,19,16);branch("map_find_loop");
-        label("map_find_none");imm(0,-1);branch("map_find_done");label("map_find_yes");mov(0,22);label("map_find_done");pop(22);pop(21);pop(20);pop(19);pop(30);emit(0xd65f03c0);
+        // Leaf search, preserving x9 (private map witness). Compare scalar
+        // lengths before touching payloads, including empty and NUL keys.
+        label("map_find");ld(2,0,0);ld(3,1,0);addi(4,0,8);imm(0,0);
+        label("map_find_loop");cmp(0,2);bc(HS,"map_find_none");
+        ld(5,4,0);cmp(5,1);bc(EQ,"map_found");ld(6,5,0);cmp(6,3);bc(NE,"map_next");
+        mov(7,1);
+        label("map_chars");zeroCmp(6);bc(EQ,"map_found");
+        ld(8,5,8);ld(10,7,8);cmp(8,10);bc(NE,"map_next");
+        addi(5,5,8);addi(7,7,8);subi(6,6,1);branch("map_chars");
+        label("map_next");addi(0,0,2);addi(4,4,16);branch("map_find_loop");
+        label("map_find_none");imm(0,-1);label("map_found");emit(0xd65f03c0);
         label("map_get");push(30);push(19);mov(19,0);call("map_find");zeroCmp(0);bc(MI,"map_missing");imm(1,8);madd(0,0,1,19);ld(0,0,16);pop(19);pop(30);emit(0xd65f03c0);
         label("map_contains");push(30);call("map_find");zeroCmp(0);cset(0,GE);pop(30);emit(0xd65f03c0);
-        label("map_put");push(30);for(int r=19;r<=24;r++)push(r);
+        label("map_put");imm(3,0);label("map_put_owned");mov(9,3);push(30);for(int r=19;r<=24;r++)push(r);
         mov(19,0);mov(20,1);mov(21,2);ld(22,19,0);call("map_find");mov(23,0);zeroCmp(23);bc(GE,"map_put_existing");
         mov(23,22);addi(0,22,2);branch("map_put_alloc");label("map_put_existing");mov(0,22);
-        label("map_put_alloc");call("alloc_array");mov(24,0);addi(3,19,8);addi(4,24,8);
+        zeroCmp(9);bc(EQ,"map_put_alloc");mov(24,19);branch("map_put_store");
+        label("map_put_alloc");call("alloc_overwrite");mov(24,0);addi(3,19,8);addi(4,24,8);
         label("map_put_copy");zeroCmp(22);bc(EQ,"map_put_store");ld(5,3,0);st(5,4,0);addi(3,3,8);addi(4,4,8);subi(22,22,1);branch("map_put_copy");
         label("map_put_store");imm(3,8);madd(4,23,3,24);st(20,4,8);st(21,4,16);mov(0,24);
         for(int r=24;r>=19;r--)pop(r);pop(30);emit(0xd65f03c0);
@@ -1557,8 +1575,11 @@ final class RuntimeArm64 {
         label("scalar_valid");mov(1,0);imm(0,1);branch("array_fill");
 
         // Concatenate the left x1 and right x0 immutable scalar sequences.
-        label("string_concat");mov(10,1);mov(12,0);mov(11,30);ld(13,10,0);ld(14,12,0);add(0,13,14);call("alloc_array");
+        label("string_concat");mov(10,1);mov(12,0);mov(11,30);ld(13,10,0);ld(14,12,0);add(0,13,14);call("alloc_overwrite");
         addi(3,0,8);addi(10,10,8);addi(12,12,8);
+        imm(6,4);label("concat_bulk");cmp(13,6);bc(LO,"concat_left");
+        for(int k=0;k<32;k+=8){ld(4,10,k);st(4,3,k);}
+        addi(10,10,32);addi(3,3,32);subi(13,13,4);branch("concat_bulk");
         label("concat_left");zeroCmp(13);bc(EQ,"concat_right");ld(4,10,0);st(4,3,0);addi(10,10,8);addi(3,3,8);subi(13,13,1);branch("concat_left");
         label("concat_right");zeroCmp(14);bc(EQ,"concat_done");ld(4,12,0);st(4,3,0);addi(12,12,8);addi(3,3,8);subi(14,14,1);branch("concat_right");
         label("concat_done");mov(30,11);emit(0xd65f03c0);
