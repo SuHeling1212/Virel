@@ -108,3 +108,4 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 ./tests/scalar.sh
 ./tests/nullable.sh
 ./tests/exceptions.sh
+python3 tests/incremental.py

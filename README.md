@@ -342,3 +342,7 @@ quit
 ```
 
 Use `open lib.vir`, `files` and `use 1` to navigate documents. Lines start at 1. Each document has independent undo and redo. Save each modified document before compiling. Build writes a new .vir.elf beside the source, adding a number on collision. Quit refuses dirty buffers unless forced with quit!. EOF does not save buffers. This host editor has no fullscreen mode or crash recovery yet.
+
+## Incremental compiler session
+
+Run `./virelc --incremental main.vir -o build/main.elf` with the output directory already present. Send `build` on a separate line for each rebuild and `quit` to stop. Every request rechecks module paths, reads their contents and relinks. Unchanged modules reuse parsed syntax trees. If all input trees match the previous successful build, the session also reuses its generated image. A changed module triggers whole-program inference and code generation. This session uses the default runtime target options only. The last successful ELF remains on disk after a failed request. Check the response before using it.

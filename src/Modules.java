@@ -19,20 +19,28 @@ final class Modules {
     }
     final Path root; final Map<Path,Module> loaded=new LinkedHashMap<>();
     final Set<Path> visiting=new LinkedHashSet<>(); final List<Definition> definitions=new ArrayList<>();
-    Modules(Path entry)throws IOException{root=entry.toAbsolutePath().normalize().getParent().toRealPath();}
+    final Incremental session;
+    Modules(Path entry)throws IOException{this(entry,null);}
+    Modules(Path entry,Incremental session)throws IOException{this.session=session;root=entry.toAbsolutePath().normalize().getParent().toRealPath();}
     static String qualify(String scope,String name){return scope.isEmpty()?name:scope+"."+name;}
     static String path(Node n){if(n.tag().equals("name"))return n.value();if(n.tag().equals("member")){String p=path(n.children().get(0));return p==null?null:p+"."+n.value();}return null;}
     static Node node(Node n,String value,List<Node> c){return new Node(n.tag(),value,n.at(),c);}
     static Node name(Node n,String v){return new Node("name",v,n.at(),List.of());}
     Diagnostic fail(Node n,String msg){return new Diagnostic(n.at(),msg);}
+    static Node parseSource(String path,String text){
+        List<Tok> tokens=new Lexer(text).run().stream()
+            .map(t->new Tok(t.kind(),t.text(),t.line(),t.col(),path)).toList();
+        return new Parser(tokens).program();
+    }
     Module load(Path p,Node from)throws IOException{
         Path real;
         try{real=p.toRealPath();}catch(IOException e){if(from!=null)throw fail(from,"cannot read module: "+from.value());throw e;}
         if(!real.startsWith(root)||!Files.isRegularFile(real)){if(from!=null)throw fail(from,"module must be a file inside the entry directory");throw new IOException("entry outside project root");}
         if(visiting.contains(real))throw fail(from,"circular module dependency: "+root.relativize(real));
         Module old=loaded.get(real);if(old!=null)return old;
-        List<Tok> tokens=new Lexer(Files.readString(real,StandardCharsets.UTF_8)).run().stream().map(t->new Tok(t.kind(),t.text(),t.line(),t.col(),root.relativize(real).toString())).toList();
-        Module m=new Module(real,loaded.size(),new Parser(tokens).program());loaded.put(real,m);visiting.add(real);
+        String text=Files.readString(real,StandardCharsets.UTF_8),relative=root.relativize(real).toString();
+        Node ast=session==null?parseSource(relative,text):session.parse(relative,text);
+        Module m=new Module(real,loaded.size(),ast);loaded.put(real,m);visiting.add(real);
         for(Node n:m.ast.children()){
             if(n.tag().equals("import")||n.tag().equals("include")){
                 Path rel;
