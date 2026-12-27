@@ -52,3 +52,5 @@ jobs:
           python3 tests/pressure.py
       - name: Verify LLVM candidates and exact fallback
         run: python3 tests/optimizer.py
+      - name: Check LLVM control flow, pure calls and fallback
+        run: python3 tests/llvm_regions.py

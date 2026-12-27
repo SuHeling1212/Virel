@@ -295,7 +295,12 @@ final class RuntimeArm64 {
             st(31,29,uniqueSlots.get(name));
         }
     }
+    // AST leaves survive SSA rewriting. An overloaded + may enter LLVM
+    // only when every observed specialization agrees on its numeric inputs.
+    final Map<Node,Boolean> numericLeaves=new IdentityHashMap<>();
     Ty load(String name,Node n){
+        if(optLevel==3&&n.tag().equals("name"))
+            numericLeaves.merge(n,types.get(name)==Ty.INT,Boolean::logicalAnd);
         Integer flag=uniqueSlots.get(name);
         if(flag!=null)st(31,29,flag);
         return borrow(name,n);

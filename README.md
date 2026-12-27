@@ -350,3 +350,5 @@ Run `./virelc --incremental main.vir -o build/main.elf` with the output director
 ## Sustained ARM64 performance and standard library
 
 See [reproduction, results and kernel readiness](docs/performance-arm64.zh-CN.md) and the [standard library source map](stdlib/README.md). O3 can use LLVM 19 opt as a host-side polynomial optimizer. Set VIREL_LLVM_OPT to a trusted opt path or off. The compiler still emits its own ARM64 code. Timing results use emulated guest counter ticks.
+
+Object access views are documented in [the language specification](docs/specification.zh-CN.md). Run python3 tests/access.py to check public methods, private calls and view propagation. The current [LLVM middle end](docs/performance-arm64.zh-CN.md) runs default<O3> on eligible regions and checks candidate results before lowering with the Virel ARM64 backend.
