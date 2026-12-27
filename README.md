@@ -327,3 +327,18 @@ qemu-system-aarch64 -machine virt,gic-version=3 -nodefaults -cpu cortex-a57 -smp
 Try `help`, `echo hello`, `uptime`, `page` and `halt`. The last command parks the CPU. Use Ctrl-A then X to exit the QEMU multiplexer. Uptime counts milliseconds from timer object creation. Page reports the configured page granule, not free RAM.
 
 The shell executes built-ins at EL1. It uses a blocking polled UART, printable ASCII, CR/LF/CRLF, backspace or DEL and Ctrl-U to clear a line. Input outside the accepted range or over 128 characters invalidates the whole command until Enter or Ctrl-U. Spaces at both ends are trimmed. There is no terminal escape parser, interrupt handler for input, application loader, scheduling, storage or user-mode isolation yet. The board uses a GICv3 configuration but this example does not program it.
+
+## Virel Edit
+
+Start the Java 21 host line editor with `./vireledit main.vir`. Type `help` to see commands. Try the following in a new file.
+
+```text
+append io.println("Hello")
+list
+save
+parse
+build
+quit
+```
+
+Use `open lib.vir`, `files` and `use 1` to navigate documents. Lines start at 1. Each document has independent undo and redo. Save each modified document before compiling. Build writes a new .vir.elf beside the source, adding a number on collision. Quit refuses dirty buffers unless forced with quit!. EOF does not save buffers. This host editor has no fullscreen mode or crash recovery yet.
