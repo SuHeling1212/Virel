@@ -1,0 +1,27 @@
+import "arch/virt.vir"
+import "tty.vir"
+
+clock = new virt.Timer()
+tty = new TTY()
+io.println("Virel / ARM64 / tty0")
+while true {
+    io.print("> ")
+    cmd = string.trim(tty.readLine())
+    if cmd == "" { continue }
+    if cmd == "help" {
+        io.println("help echo uptime page halt")
+    } else if cmd == "echo" {
+        io.println("")
+    } else if string.indexOf(cmd,"echo ") == 0 {
+        io.println(string.slice(cmd,5,#cmd))
+    } else if cmd == "uptime" {
+        io.println(string(clock.milliseconds()) + " ms")
+    } else if cmd == "page" {
+        io.println(string(Memory.pageSize()) + " bytes")
+    } else if cmd == "halt" {
+        io.println("halted")
+        hardware.halt()
+    } else {
+        io.println("unknown command")
+    }
+}

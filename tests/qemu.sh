@@ -166,3 +166,5 @@ python3 tests/console_qemu.py "$TMP/console.elf" "$(python3 -c 'print(("中"+"x"
 ./virelc --target arm64-virt-runtime examples/console/poll.vir -o "$TMP/poll.elf" --allow-hardware uart0 --mmu "${VIREL_QEMU_MMU:-off}"
 python3 tests/console_qemu.py "$TMP/poll.elf" 00 'READY\ntrue\n0\nfalse'
 check arm64-virt-runtime examples/boot/check.vir 'true\ntrue\nA' 16384 uart0,counter
+./virelc --target arm64-virt-runtime examples/boot/kernel.vir -o "$TMP/shell.elf" --mmu "${VIREL_QEMU_MMU:-off}" --allow-hardware uart0,counter --heap-bytes 32768
+python3 tests/shell_qemu.py "$TMP/shell.elf"

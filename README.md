@@ -313,3 +313,17 @@ The ordinary console uses the board's PL011 without requiring a driver capabilit
 ## P5b UART polling
 
 Use `port.readable()` to sample the UART receive FIFO without consuming input. The boolean result is a snapshot. See `examples/console/poll.vir` for a single-reader example that distinguishes a NUL byte from an empty queue. The sample spins while waiting. Kernels can perform other work between polls.
+
+## Boot the Virel serial shell
+
+With Java 21 and qemu-system-aarch64 on PATH, run from the repository root.
+
+```sh
+mkdir -p build
+./virelc --target arm64-virt-runtime examples/boot/kernel.vir -o build/shell.elf --mmu on --allow-hardware uart0,counter
+qemu-system-aarch64 -machine virt,gic-version=3 -nodefaults -cpu cortex-a57 -smp 1 -m 128M -display none -monitor none -serial mon:stdio -no-reboot -kernel build/shell.elf
+```
+
+Try `help`, `echo hello`, `uptime`, `page` and `halt`. The last command parks the CPU. Use Ctrl-A then X to exit the QEMU multiplexer. Uptime counts milliseconds from timer object creation. Page reports the configured page granule, not free RAM.
+
+The shell executes built-ins at EL1. It uses a blocking polled UART, printable ASCII, CR/LF/CRLF, backspace or DEL and Ctrl-U to clear a line. Input outside the accepted range or over 128 characters invalidates the whole command until Enter or Ctrl-U. Spaces at both ends are trimmed. There is no terminal escape parser, interrupt handler for input, application loader, scheduling, storage or user-mode isolation yet. The board uses a GICv3 configuration but this example does not program it.
