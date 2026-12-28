@@ -8,7 +8,7 @@ permissions:
 jobs:
   bootstrap:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - name: Retrieve exact project commit (no external actions)
         shell: bash
@@ -38,27 +38,21 @@ jobs:
           dpkg-query -W qemu-system-arm
           qemu-system-aarch64 --version
           opt-19 --version
-      - name: Real ARM64 boot and UART validation
+      - name: QEMU ARM64 boot and UART validation
         run: ./tests/qemu.sh
-      - name: Real ARM64 hardware MMU permission and boot validation
+      - name: QEMU ARM64 MMU permission and boot validation
         run: VIREL_QEMU_MMU=on ./tests/qemu.sh
       - name: Differential and sustained guest ticks
         run: python3 tests/sustained.py
       - name: Multi-limb arithmetic and retained chains
         run: |
           python3 tests/digits.py
-          python3 tests/aliases.py
-          python3 tests/access.py
           python3 tests/pressure.py
       - name: Verify LLVM candidates and exact fallback
-        run: python3 tests/optimizer.py
-      - name: Check LLVM control flow, pure calls and fallback
-        run: python3 tests/llvm_regions.py
-      - name: Application differential matrix
-        run: python3 tests/app_matrix.py
-      - name: Continuous allocation and reference checks
         run: |
-          python3 tests/soak.py
-          VIREL_CLANG=clang-19 python3 tests/crosscheck.py
-          VIREL_CLANG=clang-19 python3 tests/workloads.py
+          python3 tests/optimizer.py
+          python3 tests/llvm_regions.py
+      - name: K0 regression, ABI, IRQ, application oracles and performance
+        run: |
+          ./tests/k0.sh
           ./tests/scale.sh

@@ -2,6 +2,7 @@
 # Use the same cross compiler as tests/abi.sh and opt as tests/optimizer.py.
 set -eu
 cd "$(dirname "$0")/.."
+export VIREL_CLANG="${VIREL_CLANG:-clang-19}"
 ./tools/build-bootstrap.sh
 ./tests/abi.sh
 ./tests/irq_registers.sh
