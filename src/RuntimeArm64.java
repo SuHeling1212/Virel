@@ -235,9 +235,14 @@ final class RuntimeArm64 {
     String fresh(String p){return p+"_"+serial++;}
     void emit(int v){a.emit(v);} void imm(int d,long v){a.imm(d,v);}
     void label(String l){if(labels.putIfAbsent(l,a.code.size())!=null)throw new IllegalStateException("duplicate label "+l);}
+    final Map<Integer,Integer> sharedHomes=new LinkedHashMap<>();
     void branch(String l){fix(l,26,0x14000000);} void call(String l){
+        // Several disjoint intervals can share a color. Save the physical
+        // value before a clobber without moving outgoing stack arguments.
+        boolean restore=!registers.isEmpty()&&!preservesHomes(l);
+        if(restore)sharedHomes.forEach((reg,offset)->st(reg,29,offset));
         fix(l,26,0x94000000);
-        if(!registers.isEmpty()&&!preservesHomes(l))reloadHomes();
+        if(restore)reloadHomes();
     }
     boolean preservesHomes(String label){
         return label.startsWith("num_")||label.equals("alloc_array")||label.equals("alloc_leaf_full")
@@ -245,7 +250,8 @@ final class RuntimeArm64 {
             ||label.equals("install_handler");
     }
     void reloadHomes(){
-        for(var e:registers.entrySet())if(assigned.contains(e.getKey()))
+        sharedHomes.forEach((reg,offset)->ld(reg,29,offset));
+        for(var e:registers.entrySet())if(!sharedHomes.containsKey(e.getValue())&&assigned.contains(e.getKey()))
             ld(e.getValue(),29,slots.get(e.getKey()));
     }
      void bc(int c,String l){fix(l,19,0x54000000|c);}
@@ -1460,10 +1466,13 @@ final class RuntimeArm64 {
         String ret=fresh("ret");reset(ret);expectedReturn=u.result;currentClass=f.owner;label(u.label);prologue();
         registers=optLevel>=2?new HotLocal(this).pick(body,f.params,u.args):Map.of();
         for(int reg:new LinkedHashSet<>(registers.values()))if(reg>=19){st(reg,29,frameBytes);frameBytes+=8;}
+        for(int reg:new LinkedHashSet<>(registers.values()))if(Collections.frequency(registers.values(),reg)>1){
+            sharedHomes.put(reg,frameBytes);frameBytes+=8;
+        }
         for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8){incoming.put(a.code.size(),i-8);ld(9,29,0);}st(i<8?i:9,29,slot(p.value(),p));initOwnership(p.value(),u.args.get(i));mirror(p.value(),i<8?i:9);}
         statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);
         for(int reg:new LinkedHashSet<>(registers.values()))if(reg>=19)ld(reg,29,(reg-19)*8);
-        epilogue();registers=Map.of();
+        epilogue();registers=Map.of();sharedHomes.clear();
     }
 
     // Encoding is confined to the target adapter. Library code names operations.

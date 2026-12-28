@@ -2,7 +2,7 @@ import java.util.*;
 
 /** Whole-function interval allocation. Frame homes remain valid at safepoints.
  * Loop-carried values cover the entire outer loop, including all side exits.
- * With calls or handlers we reserve distinct homes for every promoted name,
+ * With handlers we reserve distinct homes for every promoted name,
  * so return and unwind edges can reload without a runtime live-range map. */
 final class HotLocal {
     private static final class Range {
@@ -16,7 +16,7 @@ final class HotLocal {
     private final Map<String,Range> ranges=new LinkedHashMap<>();
     private final RuntimeArm64 backend;
     private int pos;
-    private boolean calls;
+    private boolean calls,handlers;
     HotLocal(RuntimeArm64 backend){this.backend=backend;}
     private Range range(String key){return ranges.computeIfAbsent(key,k->new Range());}
     Map<String,Integer> pick(Node body,List<Node> params,List<RuntimeArm64.Ty> args){
@@ -29,10 +29,10 @@ final class HotLocal {
                 .sorted(Comparator.comparingInt(e->-e.getValue().score)).toList()){
             Range r=entry.getValue();
             if(r.score<=2||backend.consts.containsKey(entry.getKey()))continue;
-            if(!r.test&&!result.isEmpty())continue;
+            if(!r.test&&r.score<25)continue;
             if(calls&&!r.test)continue;
             int color=0;
-            while(color<colors.size()&&(calls||colors.get(color).stream().anyMatch(r::overlaps)))color++;
+            while(color<colors.size()&&(handlers||colors.get(color).stream().anyMatch(r::overlaps)))color++;
             if(color>=8)continue; // spill to the authoritative frame home
             if(color==colors.size())colors.add(new ArrayList<>());
             colors.get(color).add(r);
@@ -43,6 +43,7 @@ final class HotLocal {
     private boolean walk(Node n,int weight,Set<String> outer){
         if(!backend.optStep())return false;
         int begin=++pos;
+        if(n.tag().equals("try"))handlers=true;
         boolean loop=Set.of("while","for","foreach").contains(n.tag());
         Set<String> live=loop&&outer==null?new LinkedHashSet<>():outer;
         if(loop){

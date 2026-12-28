@@ -22,3 +22,17 @@ for count in (3,8,12):
         want.append(count*sum(range(values[0])))
     for level in (0,2,3):
         assert guest('\n'.join(source),16384,len(want),level)==want
+
+# Twelve overlapping loop-bound parameters, plus a shared induction register
+# live across a call with stack arguments. The callee has its own register loop.
+params=','.join(f'n{i}' for i in range(12))
+body='; '.join(f'i{i}=0; while i{i}<n{i} {{ s=s+callee(1,2,3,4,5,6,7,8,i{i}); i{i}++ }}' for i in range(12))
+source=['func callee(a,b,c,d,e,f,g,h,x) { j=0; while j<x { j++ }; return j+h }',
+        f'func pressure({params}) {{ s=0; {body}; return s }}']
+want=[]
+for _ in range(16):
+    values=[rng.randrange(1,15) for _ in range(12)]
+    source.append('io.println(pressure('+','.join(map(str,values))+'))')
+    want.append(sum(n*(n-1)//2+8*n for n in values))
+for level in (0,2,3):
+    assert guest('\n'.join(source),16384,len(want),level)==want
