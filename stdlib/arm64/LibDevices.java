@@ -117,8 +117,7 @@ final class LibDevices {
         rt.imm(3, 8);
         rt.udiv(0, 0, 3);
         rt.subi(0, 0, 1);
-        rt.call("alloc_array");
-        LibHeap.pointerFree(rt);
+        rt.call("alloc_leaf");
         rt.imm(3, 1);
         rt.st(3, 0, 0);
         rt.st(19, 0, 8);

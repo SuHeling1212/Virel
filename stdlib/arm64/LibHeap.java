@@ -10,33 +10,34 @@ final class LibHeap {
         rt.lslv(4, 13, 2);
     }
     // Header states: 0 free, 1 traced, 2 pointer-free. Mark adds two.
-    // Use only immediately after allocation, before publishing x0.
-    static void pointerFree(RuntimeArm64 rt) {
-        rt.subi(3, 0, 8);
-        rt.imm(4, 2);
-        rt.st(4, 3, 0);
+    private record Layout(String name, boolean zero, boolean traced) {
+        int state(){return traced?1:2;}
+        String slow(){return traced?"alloc_slow":"leaf_slow";}
     }
+    private static final List<Layout> layouts=List.of(
+        new Layout("overwrite",false,true),new Layout("leaf_full",false,false),
+        new Layout("leaf",true,false),new Layout("array",true,true));
     // x4 is the rejected bump end. Only use the allocator scratch registers.
     // Overwrite callers fill the entire payload before the next safepoint.
     // A short tail goes to the slow allocator so no slack is left uninitialized.
-    static void reuseHead(RuntimeArm64 rt, boolean zero) {
-        String entry=zero?"reuse_zero":"reuse_full";
+    private static void reuseHead(RuntimeArm64 rt, Layout layout) {
+        String entry="reuse_"+layout.name;
         rt.label(entry);
         rt.sub(4, 4, 28);
         rt.imm(3, rt.bitmapEnd);
         rt.ld(3, 3, 0);
         rt.zeroCmp(3);
-        rt.bc(RuntimeArm64.EQ, "alloc_slow");
+        rt.bc(RuntimeArm64.EQ, layout.slow());
         rt.ld(5, 3, 0);
         rt.cmp(5, 4);
-        rt.bc(RuntimeArm64.LO, "alloc_slow");
+        rt.bc(RuntimeArm64.LO, layout.slow());
         rt.sub(5, 5, 4);
         rt.zeroCmp(5);
         rt.bc(RuntimeArm64.EQ, entry+"_exact");
         // Any nonzero tail must hold a header plus the next free link.
         rt.subi(5, 5, 24);
         rt.zeroCmp(5);
-        rt.bc(RuntimeArm64.LT, "alloc_slow");
+        rt.bc(RuntimeArm64.LT, layout.slow());
         rt.addi(5, 5, 24);
         rt.st(4, 3, 0);
         rt.add(4, 3, 4);
@@ -50,11 +51,11 @@ final class LibHeap {
         rt.label(entry+"_publish");
         rt.imm(5, rt.bitmapEnd);
         rt.st(4, 5, 0);
-        rt.imm(5, 1);
+        rt.imm(5, layout.state());
         rt.st(5, 3, 8);
         rt.st(0, 3, 16);
         rt.addi(0, 3, 16);
-        if (!zero) {
+        if (!layout.zero) {
             rt.ret();
             return;
         }
@@ -63,10 +64,8 @@ final class LibHeap {
         rt.addi(3, 0, 8);
         rt.branch("alloc_fast_zero");
     }
-    static void heapRuntime(RuntimeArm64 rt) {
-        // Uninitialized payload is legal only for full overwrites with no
-        // intervening call, trap or safepoint. Slow allocations still clear slack.
-        rt.label("alloc_overwrite");
+    private static void bump(RuntimeArm64 rt, Layout layout) {
+        rt.label("alloc_"+layout.name);
         rt.imm(3, (rt.heapEnd - rt.HEAP_START) / 8 - 3);
         rt.cmp(0, 3);
         rt.bc(RuntimeArm64.HI, "memory_trap");
@@ -75,34 +74,23 @@ final class LibHeap {
         rt.addi(4, 4, 24);
         rt.imm(5, rt.heapEnd);
         rt.cmp(4, 5);
-        rt.bc(RuntimeArm64.HI, "reuse_full");
+        rt.bc(RuntimeArm64.HI, "reuse_"+layout.name);
         rt.sub(3, 4, 28);
         rt.st(3, 28, 0);
-        rt.imm(3, 1);
+        rt.imm(3, layout.state());
         rt.st(3, 28, 8);
         rt.st(0, 28, 16);
         rt.addi(0, 28, 16);
         rt.mov(28, 4);
-        rt.ret();
-        rt.label("alloc_array");
-        // Fast bump path, preserving caller registers except documented scratch x3..x5.
-        rt.imm(3, (rt.heapEnd - rt.HEAP_START) / 8 - 3);
-        rt.cmp(0, 3);
-        rt.bc(RuntimeArm64.HI, "memory_trap");
-        rt.imm(3, 8);
-        rt.madd(4, 0, 3, 28);
-        rt.addi(4, 4, 24);
-        rt.imm(5, rt.heapEnd);
-        rt.cmp(4, 5);
-        rt.bc(RuntimeArm64.HI, "reuse_zero");
-        rt.sub(3, 4, 28);
-        rt.st(3, 28, 0);
-        rt.imm(3, 1);
-        rt.st(3, 28, 8);
-        rt.st(0, 28, 16);
-        rt.addi(0, 28, 16);
-        rt.mov(28, 4);
+        if(!layout.zero){rt.ret();return;}
         rt.addi(3, 0, 8);
+        // The ordinary array entry falls through into the zero loop.
+        if(!layout.traced)rt.branch("alloc_fast_zero");
+    }
+    static void heapRuntime(RuntimeArm64 rt) {
+        // Bump and reuse know the layout statically. The saved scratch x5
+        // carries the requested state through a slow-path collection.
+        for(Layout layout:layouts)bump(rt,layout);
         rt.label("alloc_fast_zero");
         rt.cmp(3, 4);
         rt.bc(RuntimeArm64.HS, "alloc_fast_done");
@@ -112,12 +100,16 @@ final class LibHeap {
         rt.label("alloc_fast_done");
         rt.ret();
 
-        reuseHead(rt, true);
-        reuseHead(rt, false);
+        for(Layout layout:layouts)reuseHead(rt,layout);
 
         // Slow path snapshots every caller register that can hold a live reference.
         // x3/x4 are scratch at this interface and may be overwritten by the stack guard.
+        rt.label("leaf_slow");
+        rt.imm(5, 2);
+        rt.branch("alloc_snapshot");
         rt.label("alloc_slow");
+        rt.imm(5, 1);
+        rt.label("alloc_snapshot");
         rt.subi(31, 31, 256);
         rt.imm(3, rt.STACK_BOTTOM);
         rt.mov(4, 31);
@@ -156,7 +148,7 @@ final class LibHeap {
         rt.st(7, 5, 16);
         rt.st(5, 6, 0);
         rt.label("alloc_slow_init");
-        rt.imm(3, 1);
+        rt.ld(3, 31, 40);
         rt.st(3, 0, 8);
         rt.st(27, 0, 16);
         rt.ld(4, 0, 0);

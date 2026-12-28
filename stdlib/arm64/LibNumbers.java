@@ -110,7 +110,7 @@ final class LibNumbers {
         rt.sub(19, 31, 19);
         rt.label("num_box_mag");
         rt.imm(0, 3);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf_full");
         rt.st(20, 0, 0);
         rt.imm(1, 0xffffffffL);
         rt.andReg(2, 19, 1);
@@ -332,7 +332,7 @@ final class LibNumbers {
         rt.label("num_add_max");
         rt.addi(26, 26, 1);
         rt.addi(0, 26, 1);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf_full");
         rt.mov(25, 0);
         rt.st(21, 25, 0);
         rt.st(26, 25, 8);
@@ -382,7 +382,7 @@ final class LibNumbers {
         rt.mov(21, 22);
         rt.label("num_sub_ordered");
         rt.addi(0, 23, 1);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf_full");
         rt.mov(25, 0);
         rt.st(21, 25, 0);
         rt.st(23, 25, 8);
@@ -465,7 +465,7 @@ final class LibNumbers {
         rt.madd(23, 3, 4, 31);
         rt.add(0, 21, 22);
         rt.addi(0, 0, 1);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.mov(24, 0);
         rt.st(23, 24, 0);
         rt.add(3, 21, 22);
@@ -530,7 +530,7 @@ final class LibNumbers {
         rt.ld(20, 19, 8);
         rt.ld(21, 19, 0);
         rt.mov(0, 20);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf_full");
         rt.mov(22, 0);
         rt.imm(25, 0);
         rt.label("big_str_copy");
@@ -547,7 +547,7 @@ final class LibNumbers {
         rt.imm(3, 10);
         rt.madd(0, 20, 3, 31);
         rt.addi(0, 0, 1);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.mov(23, 0);
         rt.imm(24, 0);
         rt.label("big_str_next");
@@ -684,7 +684,7 @@ final class LibNumbers {
         rt.cmp(26, 5);
         rt.bc(RuntimeArm64.EQ, "div_word_start");
         rt.addi(0, 21, 1);
-        rt.call("alloc_overwrite");
+        rt.call("alloc_leaf_full");
         rt.mov(23, 0);
         rt.ld(3, 19, 0);
         rt.ld(4, 20, 0);
@@ -742,7 +742,7 @@ final class LibNumbers {
         rt.cmp(26, 3);
         rt.bc(RuntimeArm64.EQ, "div_remainder_buffer");
         rt.addi(0, 21, 1);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.mov(23, 0);
         rt.ld(3, 19, 0);
         rt.ld(4, 20, 0);
@@ -752,7 +752,7 @@ final class LibNumbers {
         rt.label("div_remainder_buffer");
         rt.addi(27, 22, 1);
         rt.addi(0, 27, 1);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.mov(24, 0);
         rt.imm(3, 1);
         rt.st(3, 24, 0);
@@ -1377,7 +1377,7 @@ final class LibNumbers {
         rt.label("num_bits_len");
         rt.addi(26, 26, 1);
         rt.addi(0, 26, 1);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf_full");
         rt.mov(25, 0);
         rt.imm(3, 1);
         rt.st(3, 25, 0);
@@ -1556,7 +1556,7 @@ final class LibNumbers {
         rt.add(27, 23, 24);
         rt.addi(27, 27, 1);
         rt.addi(0, 27, 1);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.mov(26, 0);
         rt.st(22, 26, 0);
         rt.st(27, 26, 8);
@@ -1592,7 +1592,7 @@ final class LibNumbers {
         rt.sub(27, 23, 24);
         rt.addi(27, 27, 1);
         rt.addi(0, 27, 1);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.mov(26, 0);
         rt.st(22, 26, 0);
         rt.st(27, 26, 8);

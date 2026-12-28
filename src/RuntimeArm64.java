@@ -318,7 +318,7 @@ final class RuntimeArm64 {
         try{numberLiteral(x.longValueExact());return;}catch(ArithmeticException ignored){}
         BigInteger mag=x.abs();int limbs=(mag.bitLength()+31)/32;
         if(limbs>(heapEnd-HEAP_START)/8-4)throw error(n,"integer literal exceeds configured heap capacity");
-        imm(0,limbs+1L);call("alloc_overwrite");LibHeap.pointerFree(this);imm(1,x.signum());st(1,0,0);imm(1,limbs);st(1,0,8);
+        imm(0,limbs+1L);call("alloc_leaf_full");imm(1,x.signum());st(1,0,0);imm(1,limbs);st(1,0,8);
         byte[] bytes=mag.toByteArray();
         for(int i=0;i<limbs;i++){long word=0;for(int j=0;j<4;j++){int at=bytes.length-1-4*i-j;if(at>=0)word|=(bytes[at]&255L)<<(8*j);}imm(1,word);imm(2,16+8L*i);add(2,0,2);st(1,2,0);}
     }
@@ -681,8 +681,7 @@ final class RuntimeArm64 {
     // An array is a compiler-only reference to [length, i64 elements...].
     // Assigning a reference shares immutable contents; index mutation creates a fresh value.
     void stringLiteral(String str,Node n){
-        int[] cps=str.codePoints().toArray();imm(0,cps.length);call("alloc_overwrite");
-        if(cps.length>1)LibHeap.pointerFree(this);
+        int[] cps=str.codePoints().toArray();imm(0,cps.length);call("alloc_leaf_full");
         for(int i=0;i<cps.length;i++){
             int cp=cps[i];if(cp>=0xd800&&cp<=0xdfff)throw error(n,"invalid Unicode scalar");
             imm(1,cp);
