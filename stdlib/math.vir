@@ -1,4 +1,5 @@
 namespace math {
+    func pow(base,exponent) { return base**exponent }
     func abs(x) { if x<0 { return -x }; return x }
     func min(x,y) { if x<y { return x }; return y }
     func max(x,y) { if x>y { return x }; return y }
