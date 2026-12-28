@@ -1,7 +1,7 @@
 import java.util.*;
 
 /** LLVM trip-count proposal with a runtime domain guard. The source loop
- * remains the slow path, including fractional limits and nonzero seeds. */
+ * remains the slow path, including fractional limits and boxed inputs. */
 record DynamicSum(String index,String sum,String limit,long step) {
     static DynamicSum match(RuntimeArm64 a,Node loop){
         if(!loop.tag().equals("while"))return null;
@@ -57,14 +57,17 @@ record DynamicSum(String index,String sum,String limit,long step) {
         for(String name:List.of(index,sum,limit))
             if(!a.assigned.contains(name)||a.types.get(name)!=RuntimeArm64.Ty.INT||a.consts.containsKey(name))return;
         String slow=a.fresh("dynamic_fallback");
-        a.imm(2,1);
-        for(String name:List.of(index,sum)){
-            a.readLocal(0,name);a.cmp(0,2);a.bc(RuntimeArm64.NE,slow);
-        }
-        a.readLocal(0,limit);a.testLowBit(0);a.bc(RuntimeArm64.EQ,slow);
-        a.asr1(1,0);a.imm(3,1L<<32);a.cmp(1,3);a.bc(RuntimeArm64.HS,slow);
-        // n < 2^32, step < 2^30. Every partial sum fits the compact tag.
-        a.imm(3,step*2);a.madd(1,1,3,2);
+        a.readLocal(0,limit);a.readLocal(1,index);a.readLocal(2,sum);
+        a.andReg(3,0,1);a.andReg(3,3,2);a.testLowBit(3);a.bc(RuntimeArm64.EQ,slow);
+        // Compare signed tags before subtracting. The positive difference
+        // fits unsigned 64 bits even when the endpoints straddle zero.
+        a.cmp(0,1);a.bc(RuntimeArm64.LE,exit);
+        a.sub(1,0,1);
+        a.imm(3,1L<<33);a.cmp(1,3);a.bc(RuntimeArm64.HS,slow);
+        // Twice the LLVM trip count times step fits signed 64 bits.
+        // Guard the tagged seed addition before committing either variable.
+        a.imm(3,step);a.madd(1,1,3,31);
+        a.adds(1,1,2);a.bc(RuntimeArm64.VS,slow);
         a.st(0,29,a.slots.get(index));a.st(1,29,a.slots.get(sum));
         a.mirror(index,0);
         a.mirror(sum,1);
