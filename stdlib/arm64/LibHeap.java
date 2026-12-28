@@ -17,9 +17,10 @@ final class LibHeap {
         rt.st(4, 3, 0);
     }
     // x4 is the rejected bump end. Only use the allocator scratch registers.
-    // Both entry points clear recycled blocks before publishing them.
-    static void reuseHead(RuntimeArm64 rt) {
-        String entry="reuse_zero";
+    // Overwrite callers fill the entire payload before the next safepoint.
+    // A short tail goes to the slow allocator so no slack is left uninitialized.
+    static void reuseHead(RuntimeArm64 rt, boolean zero) {
+        String entry=zero?"reuse_zero":"reuse_full";
         rt.label(entry);
         rt.sub(4, 4, 28);
         rt.imm(3, rt.bitmapEnd);
@@ -53,6 +54,10 @@ final class LibHeap {
         rt.st(5, 3, 8);
         rt.st(0, 3, 16);
         rt.addi(0, 3, 16);
+        if (!zero) {
+            rt.ret();
+            return;
+        }
         rt.ld(4, 3, 0);
         rt.add(4, 3, 4);
         rt.addi(3, 0, 8);
@@ -70,7 +75,7 @@ final class LibHeap {
         rt.addi(4, 4, 24);
         rt.imm(5, rt.heapEnd);
         rt.cmp(4, 5);
-        rt.bc(RuntimeArm64.HI, "reuse_zero");
+        rt.bc(RuntimeArm64.HI, "reuse_full");
         rt.sub(3, 4, 28);
         rt.st(3, 28, 0);
         rt.imm(3, 1);
@@ -107,7 +112,8 @@ final class LibHeap {
         rt.label("alloc_fast_done");
         rt.ret();
 
-        reuseHead(rt);
+        reuseHead(rt, true);
+        reuseHead(rt, false);
 
         // Slow path snapshots every caller register that can hold a live reference.
         // x3/x4 are scratch at this interface and may be overwritten by the stack guard.
