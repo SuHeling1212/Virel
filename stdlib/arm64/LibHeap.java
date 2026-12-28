@@ -158,6 +158,14 @@ final class LibHeap {
         rt.imm(11, 64);
         rt.imm(12, rt.BITMAP_START);
         rt.imm(13, 1);
+        // Clear complete cache lines, then the remaining bitmap words.
+        rt.subi(8, 20, 64);
+        rt.label("gc_clear_line");
+        rt.cmp(19, 8);
+        rt.bc(RuntimeArm64.HI, "gc_clear_bitmap");
+        for(int off=0;off<64;off+=8)rt.st(31, 19, off);
+        rt.addi(19, 19, 64);
+        rt.branch("gc_clear_line");
         rt.label("gc_clear_bitmap");
         rt.cmp(19, 20);
         rt.bc(RuntimeArm64.HS, "gc_build_start");
@@ -183,6 +191,7 @@ final class LibHeap {
         rt.branch("gc_build_loop");
 
         rt.label("gc_roots_start");
+        rt.mov(24, 9); // exclusive end of the highest marked block
         rt.imm(25, rt.MARK_START);
         rt.mov(19, 31);
         rt.imm(20, rt.STACK_TOP);
@@ -211,46 +220,38 @@ final class LibHeap {
         rt.branch("gc_payload");
 
         rt.label("gc_sweep_start");
+        rt.mov(28, 24); // discard the entire unreachable suffix at once
         rt.imm(19, rt.HEAP_START);
-        rt.imm(22, 0);
+        rt.mov(22, 19); // end of previous live block
         rt.imm(23, rt.bitmapEnd);
-        // Publish each coalesced run only when followed by a live block.
-        // A trailing run instead goes back to the bump allocator.
+        rt.imm(4, 3);
         rt.label("gc_sweep_loop");
         rt.cmp(19, 28);
         rt.bc(RuntimeArm64.HS, "gc_trim");
         rt.ld(20, 19, 0);
         rt.add(21, 19, 20);
         rt.ld(3, 19, 8);
-        rt.imm(4, 3);
         rt.cmp(3, 4);
-        rt.bc(RuntimeArm64.LO, "gc_free_block");
+        rt.bc(RuntimeArm64.LO, "gc_sweep_next");
         rt.subi(3, 3, 2);
         rt.st(3, 19, 8);
-        rt.zeroCmp(22);
-        rt.bc(RuntimeArm64.EQ, "gc_sweep_next");
+        rt.cmp(22, 19);
+        rt.bc(RuntimeArm64.EQ, "gc_live");
+        // Materialize a gap once. Interior headers are no longer reachable
+        // from the block chain and never enter the next start bitmap.
+        rt.label("gc_first_free");
+        rt.sub(3, 19, 22);
+        rt.st(3, 22, 0);
+        rt.st(31, 22, 8);
         rt.st(22, 23, 0);
         rt.addi(23, 22, 16);
-        rt.imm(22, 0);
-        rt.branch("gc_sweep_next");
-        rt.label("gc_free_block");
-        rt.st(31, 19, 8);
-        rt.zeroCmp(22);
-        rt.bc(RuntimeArm64.EQ, "gc_first_free");
-        rt.ld(3, 22, 0);
-        rt.add(3, 3, 20);
-        rt.st(3, 22, 0);
-        rt.branch("gc_sweep_next");
-        rt.label("gc_first_free");
-        rt.mov(22, 19);
+        rt.label("gc_live");
+        rt.mov(22, 21);
         rt.label("gc_sweep_next");
         rt.mov(19, 21);
         rt.branch("gc_sweep_loop");
         rt.label("gc_trim");
         rt.st(31, 23, 0);
-        rt.zeroCmp(22);
-        rt.bc(RuntimeArm64.EQ, "gc_done");
-        rt.mov(28, 22);
         rt.label("gc_done");
         rt.pop(30);
         rt.ret();
@@ -277,6 +278,14 @@ final class LibHeap {
         rt.imm(2, 2);
         rt.cmp(7, 2);
         rt.bc(RuntimeArm64.HI, "mark_done");
+        // Include pointer-free blocks even though they skip the worklist.
+        rt.cmp(0, 24);
+        rt.bc(RuntimeArm64.LO, "mark_below_top");
+        rt.subi(24, 0, 16);
+        rt.ld(3, 24, 0);
+        rt.add(24, 24, 3);
+        rt.label("mark_below_top");
+        rt.cmp(7, 2);
         rt.addi(2, 7, 2);
         rt.st(2, 6, 0);
         rt.bc(RuntimeArm64.EQ, "mark_done");
