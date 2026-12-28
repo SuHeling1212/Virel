@@ -143,7 +143,7 @@ final class LibText {
         rt.branch("string_join_length");
         rt.label("string_join_alloc");
         rt.mov(0, 23);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.mov(25, 0);
         rt.imm(24, 0);
         rt.imm(26, 0);
@@ -262,7 +262,7 @@ final class LibText {
             rt.mov(23, 1);
             rt.ld(20, 19, 0);
             rt.mov(0, 20);
-            rt.call("alloc_array");
+            rt.call("alloc_leaf");
             rt.mov(22, 0);
             rt.imm(21, 0);
             rt.label("string_case_loop");
@@ -415,7 +415,7 @@ final class LibText {
         rt.mov(19, 0);
         rt.ld(20, 19, 0);
         rt.mov(0, 20);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.mov(22, 0);
         rt.imm(21, 0);
         rt.imm(23, 0);

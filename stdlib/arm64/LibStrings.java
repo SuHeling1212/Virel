@@ -27,17 +27,26 @@ final class LibStrings {
         rt.label("scalar_valid");
         rt.mov(1, 0);
         rt.imm(0, 1);
-        rt.branch("array_fill");
+        rt.mov(11, 30);
+        rt.call("alloc_leaf_full");
+        rt.st(1, 0, 8);
+        rt.mov(30, 11);
+        rt.ret();
 
         // Concatenate the left x1 and right x0 immutable scalar sequences.
-        rt.label("string_concat");
-        rt.mov(10, 1);
-        rt.mov(12, 0);
-        rt.mov(11, 30);
-        rt.ld(13, 10, 0);
-        rt.ld(14, 12, 0);
-        rt.add(0, 13, 14);
-        rt.call("alloc_overwrite");
+        // Keep separate allocation layouts but share the copy loop.
+        for(boolean text:new boolean[]{false,true}){
+            rt.label(text?"string_concat":"array_concat");
+            rt.mov(10, 1);
+            rt.mov(12, 0);
+            rt.mov(11, 30);
+            rt.ld(13, 10, 0);
+            rt.ld(14, 12, 0);
+            rt.add(0, 13, 14);
+            rt.call(text?"alloc_leaf_full":"alloc_overwrite");
+            if(!text)rt.branch("concat_copy");
+        }
+        rt.label("concat_copy");
         rt.addi(3, 0, 8);
         rt.addi(10, 10, 8);
         rt.addi(12, 12, 8);
@@ -76,21 +85,26 @@ final class LibStrings {
         rt.ret();
 
         // x0 source, x1 start, x2 exclusive end. Unsigned comparisons also reject negatives.
-        rt.label("string_slice");
-        rt.ld(3, 0, 0);
-        rt.cmp(2, 3);
-        rt.bc(RuntimeArm64.HI, "memory_trap");
-        rt.cmp(1, 2);
-        rt.bc(RuntimeArm64.HI, "memory_trap");
-        // Preserve the exact source allocation root across collection.
-        rt.push(0);
-        rt.imm(3, 8);
-        rt.madd(10, 1, 3, 0);
-        rt.addi(10, 10, 8);
-        rt.sub(12, 2, 1);
-        rt.mov(11, 30);
-        rt.mov(0, 12);
-        rt.call("alloc_array");
+        // Keep separate allocation layouts but share the copy loop.
+        for(boolean text:new boolean[]{false,true}){
+            rt.label(text?"string_slice":"array_slice");
+            rt.ld(3, 0, 0);
+            rt.cmp(2, 3);
+            rt.bc(RuntimeArm64.HI, "memory_trap");
+            rt.cmp(1, 2);
+            rt.bc(RuntimeArm64.HI, "memory_trap");
+            // Preserve the exact source allocation root across collection.
+            rt.push(0);
+            rt.imm(3, 8);
+            rt.madd(10, 1, 3, 0);
+            rt.addi(10, 10, 8);
+            rt.sub(12, 2, 1);
+            rt.mov(11, 30);
+            rt.mov(0, 12);
+            rt.call(text?"alloc_leaf_full":"alloc_overwrite");
+            if(!text)rt.branch("slice_copy");
+        }
+        rt.label("slice_copy");
         rt.pop(14);
         rt.addi(3, 0, 8);
         rt.label("slice_loop");
@@ -177,7 +191,7 @@ final class LibStrings {
         rt.branch("intstr_count");
         rt.label("intstr_alloc");
         rt.add(0, 13, 12);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.ld(14, 0, 0);
         rt.imm(3, 8);
         rt.madd(14, 14, 3, 0);

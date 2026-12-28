@@ -74,7 +74,7 @@ final class LibDevices {
         rt.push(19);
         rt.mov(19, 0);
         rt.imm(0, 3);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf_full");
         rt.imm(1, 1);
         rt.st(1, 0, 0);
         rt.imm(1, 2);
@@ -265,7 +265,7 @@ final class LibDevices {
         rt.bc(RuntimeArm64.NE, "device_return");
         rt.label("device_create");
         rt.imm(0, 1);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf_full");
         rt.imm(3, 1);
         rt.st(3, 0, 0);
         rt.st(19, 0, 8);

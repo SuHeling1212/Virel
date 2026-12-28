@@ -978,8 +978,8 @@ final class RuntimeArm64 {
             case "array.append"->{mov(2,1);ld(1,0,0);imm(3,0);call("array_edit");}
             case "array.insert"->{imm(3,0);call("array_edit");}
             case "array.remove"->{imm(2,0);imm(3,1);call("array_edit");}
-            case "array.slice"->call("string_slice");
-            case "array.concat"->{mov(2,0);mov(0,1);mov(1,2);call("string_concat");}
+            case "array.slice"->call("array_slice");
+            case "array.concat"->{mov(2,0);mov(0,1);mov(1,2);call("array_concat");}
             case "array.reverse"->call("array_reverse");
             case "array.sort"->call("array_sort");
             case "array.contains","array.indexOf"->{Ty e=args.get(0).element;String label=arrayFindLabels.computeIfAbsent(e,k->fresh("array_find"));if(e==Ty.STRING||childType(e)!=null)equalLabel(e);call(label);if(name.equals("array.contains")){imm(1,-1);cmp(0,1);cset(0,NE);}}

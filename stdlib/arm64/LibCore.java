@@ -557,7 +557,7 @@ final class LibCore {
         rt.bc(RuntimeArm64.LO, "array_sort_done");
         rt.imm(1, 0);
         rt.mov(2, 21);
-        rt.call("string_slice");
+        rt.call("array_slice");
         rt.mov(19, 0);
         rt.mov(0, 21);
         rt.call("alloc_array");

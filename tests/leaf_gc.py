@@ -22,3 +22,22 @@ while i<512 { scratch=Memory.allocate(128); i++ }
 io.println(r*36893488147419103235)"""
     assert guest(src,4096,1,level)==[(1<<64)+1]
 print('numeric limbs and rational roots passed')
+
+# Slicing and concatenation share a copy loop with strings. The retained
+# object must stay reachable solely through the resulting array.
+src="""class Cell { n=0 }
+func make() {
+    c=new Cell(); c.n=72
+    a=array.concat([new Cell()],[c])
+    return array.slice(a,1,2)
+}
+keep=make()
+s="猫"+"🐦"
+i=0
+while i<300 { junk=Memory.allocate(256); i++ }
+io.println(keep[0].n)
+io.println(number(s[1]=="🐦"))
+"""
+for level in (0,2,3):
+    assert guest(src,4096,2,level)==[72,1]
+print('array roots and Unicode passed')

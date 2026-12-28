@@ -95,7 +95,7 @@ final class LibConsole {
         rt.bc(RuntimeArm64.HI, "utf8_trap");
         rt.label("io_key_alloc");
         rt.mov(0, 20);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.mov(21, 0);
         rt.imm(22, 0);
         rt.utfByteStore(19, 21, 22);
@@ -115,7 +115,7 @@ final class LibConsole {
         rt.saveBig();
         rt.imm(21, 16);
         rt.mov(0, 21);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.mov(19, 0);
         rt.imm(20, 0);
         rt.imm(23, rt.LINE_CR_PENDING);
@@ -142,7 +142,7 @@ final class LibConsole {
         rt.bc(RuntimeArm64.LO, "io_line_store");
         rt.add(21, 21, 21);
         rt.mov(0, 21);
-        rt.call("alloc_array");
+        rt.call("alloc_leaf");
         rt.mov(25, 0);
         rt.imm(26, 0);
         rt.label("io_line_copy");
