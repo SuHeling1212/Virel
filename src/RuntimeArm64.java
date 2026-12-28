@@ -190,7 +190,7 @@ final class RuntimeArm64 {
     final Map<Ty,String> arrayFindLabels=new LinkedHashMap<>();
     static final Map<String,Integer> CORE_BUILTINS=Map.ofEntries(
         Map.entry("number",1),Map.entry("boolean",1),Map.entry("type",1),Map.entry("is",2),Map.entry("assert",1),
-        Map.entry("math.abs",1),Map.entry("math.min",2),Map.entry("math.max",2),Map.entry("math.floor",1),Map.entry("math.ceil",1),Map.entry("math.round",1),Map.entry("math.pow",2),Map.entry("math.gcd",2),Map.entry("math.lcm",2),Map.entry("math.sum",1),Map.entry("math.sqrt",1));
+        Map.entry("math.floor",1),Map.entry("math.ceil",1),Map.entry("math.round",1),Map.entry("math.pow",2),Map.entry("math.gcd",2),Map.entry("math.lcm",2),Map.entry("math.sum",1),Map.entry("math.sqrt",1));
     static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.waitDevice","Timer.arm","Timer.interrupts","CPU.level","CPU.id","CPU.start","IRQ.wait","IRQ.signal","Pages.allocate","Pages.free","Pages.map","Pages.unmap","CPU.create","CPU.resume","CPU.release","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value","CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB","Shared.load","Shared.store","Shared.fetchAdd","Shared.fence");
     static boolean capability(Ty t){return t==Ty.MEMORY||t==Ty.UART||t==Ty.REGISTER;}
     record Fix(int index,String label,int bits){}
@@ -1002,8 +1002,6 @@ final class RuntimeArm64 {
             case "assert"->{zeroCmp(0);bc(EQ,"assert_trap");}
             case "boolean"->{if(t==Ty.INT){mov(1,0);imm(0,1);call("num_compare");zeroCmp(0);cset(0,NE);}else if(t==Ty.STRING){ld(0,0,0);zeroCmp(0);cset(0,NE);}}
             case "number"->{if(t==Ty.BOOL)call("num_encode");else if(t==Ty.STRING)call("number_parse");}
-            case "math.abs"->call("math_abs");
-            case "math.min","math.max"->{imm(2,name.equals("math.max")?1:0);call("math_minmax");}
             case "math.floor","math.ceil","math.round"->{imm(1,name.equals("math.floor")?0:name.equals("math.ceil")?1:2);call("math_round");}
             case "math.pow"->{mov(2,0);mov(0,1);mov(1,2);call("num_pow");}
             case "math.gcd","math.lcm"->{imm(2,name.equals("math.lcm")?1:0);call("math_gcd");}

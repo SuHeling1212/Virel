@@ -25,28 +25,6 @@ final class LibCore {
         rt.pop(19);
         rt.pop(30);
         rt.ret();
-        rt.label("math_minmax");
-        rt.saveBig();
-        rt.mov(19, 0);
-        rt.mov(20, 1);
-        rt.mov(21, 2);
-        rt.call("num_compare");
-        rt.zeroCmp(21);
-        rt.bc(RuntimeArm64.EQ, "math_min");
-        rt.zeroCmp(0);
-        rt.bc(RuntimeArm64.GT, "math_pick_second");
-        rt.branch("math_pick_first");
-        rt.label("math_min");
-        rt.zeroCmp(0);
-        rt.bc(RuntimeArm64.LT, "math_pick_second");
-        rt.label("math_pick_first");
-        rt.mov(0, 19);
-        rt.branch("math_minmax_done");
-        rt.label("math_pick_second");
-        rt.mov(0, 20);
-        rt.label("math_minmax_done");
-        rt.restoreBig();
-
         rt.label("math_round");
         rt.saveBig();
         rt.mov(24, 1);

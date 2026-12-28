@@ -1,4 +1,7 @@
 namespace math {
+    func abs(x) { if x<0 { return -x }; return x }
+    func min(x,y) { if x<y { return x }; return y }
+    func max(x,y) { if x>y { return x }; return y }
     const pi = 3.14159265358979323846
     const e = 2.71828182845904523536
     private const ln2 = 0.69314718055994530942
