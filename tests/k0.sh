@@ -1,0 +1,10 @@
+#!/bin/sh
+# Use the same cross compiler as tests/abi.sh and opt as tests/optimizer.py.
+set -eu
+cd "$(dirname "$0")/.."
+./tools/build-bootstrap.sh
+./tests/abi.sh
+./tests/irq_registers.sh
+for test in offsets registers dynamic_sum access aliases math_views app_matrix soak crosscheck workloads; do
+    VIREL_TRACE_STEPS=20000000 python3 "tests/$test.py"
+done
