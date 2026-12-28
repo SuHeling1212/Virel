@@ -6,6 +6,33 @@ final class LibNumbers {
         rt.testLowBit(3);
         rt.bc(RuntimeArm64.EQ, slow);
     }
+    // On overflow both original operands remain available to exact arithmetic.
+    static void specializedAdd(RuntimeArm64 rt, boolean minus, boolean unit) {
+        String slow=rt.fresh("exact_add");
+        String label=unit?(minus?"num_dec":"num_inc"):(minus?"num_minus":"num_plus");
+        if(rt.fixes.stream().noneMatch(f->f.label().equals(label)))return;
+        rt.label(label);
+        if(unit){
+            rt.testLowBit(0);
+            rt.bc(RuntimeArm64.EQ, slow);
+            rt.imm(3, 2);
+        }else{
+            rt.compactPair(slow);
+            rt.subi(3, 0, 1);
+        }
+        if(minus)rt.subs(4, unit?0:1, 3);
+        else rt.adds(4, unit?0:1, 3);
+        rt.bc(RuntimeArm64.VS, slow);
+        rt.mov(0, 4);
+        rt.ret();
+        rt.label(slow);
+        if(unit){
+            rt.mov(1, 0);
+            rt.imm(0, 3);
+        }
+        rt.imm(2, minus?1:0);
+        rt.branch("num_addsub");
+    }
     static void smallAdd(RuntimeArm64 rt) {
         String slow = rt.fresh("boxed_add"), minus = rt.fresh("sub"), done = rt.fresh("sum");
         rt.compactPair(slow);
@@ -981,6 +1008,12 @@ final class LibNumbers {
         rt.label(no);
     }
     static void rationalRuntime(RuntimeArm64 rt) {
+        if(rt.optLevel>=2){
+            for(boolean minus:new boolean[]{false,true}){
+                specializedAdd(rt,minus,true);
+                specializedAdd(rt,minus,false);
+            }
+        }
         rt.label("num_addsub");
         rt.smallAdd();
         rt.ifRat(0, "rat_binary");

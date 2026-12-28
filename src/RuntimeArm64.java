@@ -805,7 +805,9 @@ final class RuntimeArm64 {
             if(x.tag().equals("member")||x.tag().equals("supermember"))return fieldIncrement(n,x);
             if(!x.tag().equals("name"))throw error(n,"increment needs a local variable");
             require(load(x.value(),x),Ty.INT,x);if(n.tag().equals("postfix"))push(0);
-            mov(1,0);numberLiteral(1);bop(op.equals("++")?"+":"-",Ty.INT,Ty.INT,n);bind(x.value(),Ty.INT,x);if(n.tag().equals("postfix"))pop(0);return Ty.INT;
+            if(optLevel>=2&&optStep())call(op.equals("++")?"num_inc":"num_dec");
+            else{mov(1,0);numberLiteral(1);bop(op.equals("++")?"+":"-",Ty.INT,Ty.INT,n);}
+            bind(x.value(),Ty.INT,x);if(n.tag().equals("postfix"))pop(0);return Ty.INT;
         }
         if(op.equals("-")&&x.tag().equals("number"))return value(a.negate(a.evaluate(x),n),n);
         Ty t=expr(x);if(op.equals("#")){if(t.element==null&&t.mapValue==null&&t!=Ty.STRING)throw error(n,"length requires collection or string");ld(0,0,0);if(t.mapValue!=null){imm(1,2);udiv(0,0,1);}call("num_encode");return Ty.INT;}switch(op){case "+"->require(t,Ty.INT,n);case "-"->{require(t,Ty.INT,n);imm(1,1);imm(2,1);call("num_addsub");}case "~"->{require(t,Ty.INT,n);call("num_bit_not");}case "!","not"->{require(t,Ty.BOOL,n);zeroCmp(0);cset(0,EQ);return Ty.BOOL;}default->throw error(n,"unsupported unary operation: "+op);}return Ty.INT;
@@ -858,6 +860,9 @@ final class RuntimeArm64 {
         Node rhs=n.children().get(1);
         if(optLevel>=2&&l==Ty.INT&&optStep()){
             Long literal=compactLiteral(rhs);
+            if(literal!=null&&literal==1&&(op.equals("+")||op.equals("-"))){
+                call(op.equals("+")?"num_inc":"num_dec");return Ty.INT;
+            }
             if(op.equals("%")&&literal!=null&&literal>0){
                 ExactMod.tagged(this,literal);return Ty.INT;
             }
@@ -878,7 +883,11 @@ final class RuntimeArm64 {
         }
         require(l,Ty.INT,n);require(r,Ty.INT,n);
         switch(op){
-            case "+","-"->{imm(2,op.equals("+")?0:1);call("num_addsub");return Ty.INT;}
+            case "+","-"->{
+                if(optLevel>=2&&optStep())call(op.equals("+")?"num_plus":"num_minus");
+                else{imm(2,op.equals("+")?0:1);call("num_addsub");}
+                return Ty.INT;
+            }
             case "*"->{call("num_mul");return Ty.INT;}
             case "/","%"->{imm(2,op.equals("/")?0:1);call("num_divrem");return Ty.INT;}
             case "**"->{call("num_pow");return Ty.INT;}
