@@ -261,7 +261,9 @@ final class RuntimeArm64 {
     void cmp(int l,int r){emit(0xeb00001f|(r<<16)|(l<<5));}
     void zeroCmp(int r){emit(0xf100001f|(r<<5));} void cset(int d,int condition){emit(0x9a9f07e0|((condition^1)<<12)|d);}
     void checkStack(){imm(16,STACK_BOTTOM+(timer()?2048:0));mov(17,31);cmp(17,16);bc(LO,"trap");}
-    void push(int r){subi(31,31,16);checkStack();st(r,31,0);} void pop(int r){ld(r,31,0);addi(31,31,16);}
+    // The collector visits both words. Never let the alignment word retain
+    // a previous allocation snapshot. STP Xt,XZR,[SP] writes both together.
+    void push(int r){subi(31,31,16);checkStack();emit(0xa9007fe0|r);} void pop(int r){ld(r,31,0);addi(31,31,16);}
     int framePatch,frameBytes;
     final Map<String,Integer> uniqueSlots=new HashMap<>();
     final Map<Integer,Integer> incoming=new HashMap<>();
@@ -1084,6 +1086,7 @@ final class RuntimeArm64 {
             ld(i<8?i:9,31,bytes+16*(count-1-i));
             if(i>=8)st(9,31,8*(i-8));
         }
+        if((count&1)!=0)st(31,31,bytes-8);
         return bytes+16*count;
     }
     void finishCall(int bytes){if(bytes>0)addi(31,31,bytes);}

@@ -63,6 +63,11 @@ def trace(path):
             elif addr==0x09000000:
                 assert rx,"UART receive without input";write(rd,rx.popleft())
             else: raise AssertionError(("unsupported MMIO read",hex(addr)))
+        elif w&0xffffffe0==0xa9007fe0: # STP Xt,XZR,[SP]
+            addr=read(31,True)
+            assert 0x40f00000<=addr<=0x41000000-16 and addr%16==0,hex(addr)
+            stack[addr]=read(rd)
+            stack[addr+8]=0
         elif (w&0xffc00000) in (0xf9000000,0xf9400000): # STR/LDR X stack
             addr=read(rn,True)+8*((w>>10)&0xfff);assert (0x40f00000<=addr<0x41000000 or 0x42000000<=addr<0x43040008 or 0x44000000<=addr<0x44800000) and addr%8==0,hex(addr)
             if w&0xffc00000==0xf9000000: stack[addr]=read(rd)

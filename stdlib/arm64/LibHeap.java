@@ -17,7 +17,7 @@ final class LibHeap {
         rt.st(4, 3, 0);
     }
     // x4 is the rejected bump end. Only use the allocator scratch registers.
-    // Only the zero-initialized allocator takes this path.
+    // Both entry points clear recycled blocks before publishing them.
     static void reuseHead(RuntimeArm64 rt) {
         String entry="reuse_zero";
         rt.label(entry);
@@ -70,7 +70,7 @@ final class LibHeap {
         rt.addi(4, 4, 24);
         rt.imm(5, rt.heapEnd);
         rt.cmp(4, 5);
-        rt.bc(RuntimeArm64.HI, "alloc_slow");
+        rt.bc(RuntimeArm64.HI, "reuse_zero");
         rt.sub(3, 4, 28);
         rt.st(3, 28, 0);
         rt.imm(3, 1);
