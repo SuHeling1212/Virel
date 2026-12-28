@@ -238,18 +238,21 @@ io.println(ticks)
                     '--mmu','on','--neon',os.environ.get('VIREL_NEON','off'),'--allow-hardware','counter','--native-object',obj,
                     '--opt-level',str(level)],check=True)
             runs=[measure(image,cases) for _ in range(3)]
-            if level==3:
-                from host_bench import publish
-                publish("ARM64 QEMU icount O3", "guest ticks", cases, {
-                    lang: {k: [r[k][i] for r in runs] for k in cases}
-                    for i,lang in enumerate(("C","Virel"))
-                })
+            samples={'C': {}, 'Virel': {}}
             ratios=[]
             for name in cases:
-                v,c=[statistics.median(r[name][i] for r in runs) for i in (0,1)]
+                for run in runs:
+                    virel_ticks, c_ticks = run[name]
+                    samples['Virel'].setdefault(name, []).append(virel_ticks)
+                    samples['C'].setdefault(name, []).append(c_ticks)
+                v=statistics.median(samples['Virel'][name])
+                c=statistics.median(samples['C'][name])
                 if name != 'sieve':  # Keep the historical eight-case mean comparable.
                     ratios.append(v/c)
                 print(name,v,c,round(v/c,2))
+            if level==3:
+                from host_bench import publish
+                publish("ARM64 QEMU icount O3", "guest ticks", cases, samples)
             print('geometric mean (original eight)',statistics.geometric_mean(ratios))
 
     # Diagnostic only. Same access pattern at each capacity. Exclude setup

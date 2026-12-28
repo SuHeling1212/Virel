@@ -147,6 +147,8 @@ def collect(cmd, cases):
 
 
 def publish(title, unit, cases, data):
+    if next(iter(data)) != "C":
+        raise ValueError("Expected C as baseline")
     lines = [f'## {title}', '', f'Median / maximum in {unit}. Ratios use median times within this table only.',
              '', '| Workload | n | ' + ' | '.join(data) + ' | ' +
              ' | '.join(f'{lang}/C' for lang in data if lang != 'C') + ' |',
