@@ -178,11 +178,11 @@ final class RuntimeArm64 {
     final Map<String,Klass> classes=new LinkedHashMap<>();Klass currentClass;
 
     boolean needsCaseTables;
+    final Map<Ty,String> arrayFindLabels=new LinkedHashMap<>();
     record CallbackKey(Ty fn,Ty element,boolean filter){}
     final Map<CallbackKey,String> callbackLabels=new LinkedHashMap<>();
     boolean callbackBuiltin(String name){return name.equals("array.map")||name.equals("array.filter");}
     Ty callbackResult(String name,Ty source,Ty result,Node n){if(result==Ty.UNKNOWN)return Ty.UNKNOWN;if(name.equals("array.filter")){require(result,Ty.BOOL,n);return source;}requireValue(result,n);return arrayOf(result,n);}
-    final Map<Ty,String> arrayFindLabels=new LinkedHashMap<>();
     static boolean capability(Ty t){return t==Ty.MEMORY||t==Ty.UART||t==Ty.REGISTER;}
     record Fix(int index,String label,int bits){}
     record Function(Node node,List<Node> params,Klass owner,boolean constructor){}
@@ -992,14 +992,14 @@ final class RuntimeArm64 {
         if(t.element==null)throw error(n,"expected ARRAY, found "+t);
         Ty e=t.element;
         switch(name){
-            case "array.append","array.contains","array.indexOf"->checkKnown(args.get(1),e,n);
+            case "array.append"->checkKnown(args.get(1),e,n);
             case "array.insert"->{checkKnown(args.get(1),Ty.INT,n);checkKnown(args.get(2),e,n);}
             case "array.remove"->checkKnown(args.get(1),Ty.INT,n);
             case "array.slice"->{checkKnown(args.get(1),Ty.INT,n);checkKnown(args.get(2),Ty.INT,n);}
             case "array.concat"->checkKnown(args.get(1),t,n);
             case "array.sort"->require(t,Ty.ARRAY,n);
         }
-        return name.equals("array.contains")?Ty.BOOL:name.equals("array.indexOf")?Ty.INT:t;
+        return t;
     }
     Ty arrayCall(Node n,String name){
         int count=n.children().size()-1;if(count!=LibSignatures.ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
@@ -1024,7 +1024,6 @@ final class RuntimeArm64 {
             case "array.concat"->{mov(2,0);mov(0,1);mov(1,2);call("array_concat");}
             case "array.reverse"->call("array_reverse");
             case "array.sort"->call("array_sort");
-            case "array.contains","array.indexOf"->{Ty e=args.get(0).element;String label=arrayFindLabels.computeIfAbsent(e,k->fresh("array_find"));if(e==Ty.STRING||childType(e)!=null)equalLabel(e);call(label);if(name.equals("array.contains")){imm(1,-1);cmp(0,1);cset(0,NE);}}
         }return ret;
     }
     Ty coreType(String name,List<Ty> args,Node n){
@@ -1212,6 +1211,17 @@ final class RuntimeArm64 {
         if(!functions.containsKey(name+"/"+count))throw error(n,"unresolved runtime function: "+name+"/"+count);
         List<Ty> args=new ArrayList<>();
         for(int i=1;i<n.children().size();i++){Ty t=expr(n.children().get(i));requireValue(t,n.children().get(i));args.add(t);push(0);}
+        // The generic source remains the implementation at O0/O1. Only the
+        // resolved library definition may use the contiguous ARM64 scan.
+        if(optLevel>=2&&count==2&&Modules.isArraySearch(name+"/2")){
+            pop(1);pop(0);
+            Ty e=args.getFirst().element;
+            String scan=arrayFindLabels.computeIfAbsent(e,k->fresh("array_find"));
+            if(e==Ty.STRING||childType(e)!=null)equalLabel(e);
+            call(scan);
+            if(name.endsWith("array.contains")){imm(1,-1);cmp(0,1);cset(0,NE);return Ty.BOOL;}
+            return Ty.INT;
+        }
         Unit u=units.get(new Signature(name+"/"+count,args));
         if(u==null||u.result==Ty.UNKNOWN)throw error(n,"unresolved specialization: "+name+args);
         int cleanup=prepareCall(count);call(u.label);finishCall(cleanup);
@@ -1225,6 +1235,11 @@ final class RuntimeArm64 {
             throw error(site,"specialization budget exceeded (512 per overload, 4096 total)");
         Function f=functions.get(key);if(f==null)throw error(site,"unresolved runtime function: "+key);
         if ("<math>".equals(f.node.at().source()) && key.endsWith("math.sum/1")) checkKnown(args.getFirst(),Ty.ARRAY,site);
+        if(Modules.isArraySearch(key)&&args.getFirst()!=Ty.UNKNOWN){
+            Ty array=args.getFirst();
+            if(array.element==null)throw error(site,"expected ARRAY, found "+array);
+            checkKnown(args.get(1),array.element,site);
+        }
         Unit u=new Unit(f,args,fresh("fn"),f.node.children().get(f.node.children().size()-1));
         units.put(sig,u);schedule(u);return u;
     }

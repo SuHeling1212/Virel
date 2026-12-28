@@ -1,0 +1,11 @@
+namespace array {
+    func indexOf(xs,value) {
+        i=0
+        while i<#xs {
+            if xs[i]==value { return i }
+            i++
+        }
+        return -1
+    }
+    func contains(xs,value) { return array.indexOf(xs,value)>=0 }
+}

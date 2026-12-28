@@ -67,6 +67,7 @@ final class Modules {
             for(Node x:n.children().get(0).children())collect(m,x,inner,exported);
         }else if(n.tag().equals("func")||n.tag().equals("const")||n.tag().equals("class")){
             String q=qualify(scope,n.value()), key=q+(n.tag().equals("func")?"/"+(n.children().size()-1):"");
+            if(m!=arrays&&(q.equals("array.contains")||q.equals("array.indexOf")))throw fail(n,"reserved built-in name: "+q);
             if(Set.of("io.print","io.println","hardware.halt","array.empty","array.fill","bind","function").contains(q)||LibSignatures.STRING_BUILTINS.containsKey(q)||LibSignatures.MAP_BUILTINS.containsKey(q)||(LibSignatures.CORE_BUILTINS.containsKey(q)&&!q.startsWith("math."))||LibSignatures.IO_BUILTINS.containsKey(q)||LibSignatures.TEXT_BUILTINS.containsKey(q)||LibSignatures.ARRAY_BUILTINS.containsKey(q)||LibSignatures.CAP_BUILTINS.contains(q))throw fail(n,"reserved built-in name: "+q);
             Symbol sym=new Symbol(key,m.prefix+q,scope,exported,n);
             if(m.own.putIfAbsent(key,sym)!=null||m.imported.containsKey(key))throw fail(n,"duplicate or imported definition: "+key);
@@ -79,7 +80,13 @@ final class Modules {
         if(n.tag().equals("foreach")||n.tag().equals("try"))out.add(n.value());
         for(Node c:n.children())variables(c,out);
     }
-    Module math;
+    Module math,arrays;
+    static final Set<String> arrayNames=Set.of("array.indexOf/2","array.contains/2");
+    private static final int ARRAY_MODULE=-2;
+    static boolean isArraySearch(String key){
+        String prefix="$m"+ARRAY_MODULE+"$";
+        return key.startsWith(prefix)&&arrayNames.contains(key.substring(prefix.length()));
+    }
     Symbol lookup(Module m,String scope,String key,Node at){
         String s=scope;
         while(true){
@@ -89,6 +96,7 @@ final class Modules {
                 return x;
             }
             x=m.imported.get(q);if(x!=null)return x;
+            if(s.isEmpty()&&arrays!=null&&arrayNames.contains(key))return arrays.own.get(key);
             if(s.isEmpty())return math!=null&&MathLibrary.names.contains(key)?math.own.get(key):null;int dot=s.lastIndexOf('.');s=dot<0?"":s.substring(0,dot);
         }
     }
@@ -195,18 +203,25 @@ final class Modules {
             }
         }
     }
-    boolean usesMath(Node n){
+    boolean usesLibrary(Node n,String ns,Set<String> names){
         if(n.tag().equals("member")&&n.children().getFirst().tag().equals("name")
-                &&n.children().getFirst().value().equals("math"))
-            for(String key:MathLibrary.names)if(key.equals("math."+n.value())||key.startsWith("math."+n.value()+"/"))return true;
-        for(Node child:n.children())if(usesMath(child))return true;
+                &&n.children().getFirst().value().equals(ns))
+            for(String key:names)if(key.equals(ns+"."+n.value())||key.startsWith(ns+"."+n.value()+"/"))return true;
+        for(Node child:n.children())if(usesLibrary(child,ns,names))return true;
         return false;
     }
     Node link(Path entry)throws IOException{
         Module m=load(entry.toAbsolutePath().normalize(),null);List<Node> all=new ArrayList<>();
-        if(loaded.values().stream().anyMatch(file->usesMath(file.ast))){
+        if(loaded.values().stream().anyMatch(file->usesLibrary(file.ast,"math",MathLibrary.names))){
             math=new Module(root,-1,parseSource("<math>",MathLibrary.source()));
             for(Node n:math.ast.children())collect(math,n,"",true);
+        }
+        if(loaded.values().stream().anyMatch(file->usesLibrary(file.ast,"array",arrayNames))){
+            try(var in=Modules.class.getResourceAsStream("/stdlib/array.vir")){
+                if(in==null)throw new IOException("missing stdlib/array.vir");
+                arrays=new Module(root,ARRAY_MODULE,parseSource("<array>",new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8)));
+            }
+            for(Node n:arrays.ast.children())collect(arrays,n,"",true);
         }
         for(Definition d:definitions)all.add(definition(d));
         initialize(m,all,new HashSet<>());return node(m.ast,"",all);
