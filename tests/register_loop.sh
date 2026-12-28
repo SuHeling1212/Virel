@@ -46,3 +46,10 @@ for expr in 'a[i-1]' 'a[i+1]' 'a[i]'; do
         run_image "$t/oob" 'Virel trap: collection bounds or heap capacity violation'
     done
 done
+for test in 'i<=#a' 'i<#b'; do
+    echo "a=[1,2,3]; b=[1,2,3,4]; i=0; s=0; while $test { s=s+a[i]; i++ }; io.println(s)" >"$t/length.vir"
+    for lev in 2 3; do
+        ./virelc --target arm64-virt-runtime "$t/length.vir" -o "$t/length" --opt-level "$lev"
+        run_image "$t/length" 'Virel trap: collection bounds or heap capacity violation'
+    done
+done

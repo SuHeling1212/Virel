@@ -137,8 +137,18 @@ final class RegisterLoop {
         need(inc.tag().equals("postfix")&&inc.value().equals("++")&&left(inc).tag().equals("name")&&left(inc).value().equals(index));
         int counter=input(index).reg;
         Node bound=right(cond);Long b=a.compactLiteral(bound);
-        need((bound.tag().equals("name")&&!index.equals(bound.value()))||(b!=null&&b<=MAX));
-        Value limit=expr(bound);
+        String lengthOf=bound.tag().equals("unary")&&bound.value().equals("#")&&left(bound).tag().equals("name")
+                ?left(bound).value():null;
+        Value limit;
+        if(lengthOf!=null){
+            // Only element stores are admitted; neither they nor COW change length.
+            need(a.assigned.contains(lengthOf)&&a.types.get(lengthOf)==RuntimeArm64.Ty.ARRAY
+                    &&!a.consts.containsKey(lengthOf));
+            limit=new Value(pin(),MAX);
+        }else{
+            need((bound.tag().equals("name")&&!index.equals(bound.value()))||(b!=null&&b<=MAX));
+            limit=expr(bound);
+        }
         // The unsigned entry guard and unit stride prove this for every body execution.
         if(b!=null&&b>0)indexMax=inclusive?b:b-1;
         for(Node n:block.children().subList(0,block.children().size()-1)){
@@ -167,16 +177,24 @@ final class RegisterLoop {
         a.imm(15,MAX);
         inputs.forEach((name,r)->{a.readLocal(r,name);decode(r,slow);});
         literals.forEach((k,r)->a.imm(r,k));
+        if(lengthOf!=null){
+            a.readLocal(16,lengthOf);
+            a.ld(limit.reg,16,0);
+            a.cmp(limit.reg,15);a.bc(RuntimeArm64.HI,slow);
+        }
         a.cmp(counter,limit.reg);a.bc(inclusive?RuntimeArm64.HI:RuntimeArm64.HS,exit);
         if(firstIndex>0){a.imm(16,firstIndex);a.cmp(counter,16);a.bc(RuntimeArm64.LO,slow);}
         arrays.forEach((name,r)->{
-            a.ld(r,29,a.slots.get(name));a.ld(16,r,0);
+            a.ld(r,29,a.slots.get(name));
             // The entry guard bounds limit by MAX. The exclusive end
             // plus the largest offset fits even when the loop is inclusive.
             int extra=lastOffset.get(name)+(inclusive?1:0);
-            if(extra>0)a.addi(17,limit.reg,extra);
-            else if(extra<0)a.subi(17,limit.reg,-extra);
-            a.cmp(16,extra==0?limit.reg:17);a.bc(RuntimeArm64.LO,slow);
+            if(!name.equals(lengthOf)||extra>0){
+                a.ld(16,r,0);
+                if(extra>0)a.addi(17,limit.reg,extra);
+                else if(extra<0)a.subi(17,limit.reg,-extra);
+                a.cmp(16,extra==0?limit.reg:17);a.bc(RuntimeArm64.LO,slow);
+            }
             if(writes.containsKey(name)){a.ld(16,29,a.uniqueSlots.get(name));a.zeroCmp(16);a.bc(RuntimeArm64.EQ,slow);}
         });
         a.label(head);body.forEach(Runnable::run);

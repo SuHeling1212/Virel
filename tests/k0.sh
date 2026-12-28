@@ -6,6 +6,6 @@ export VIREL_CLANG="${VIREL_CLANG:-clang-19}"
 ./tools/build-bootstrap.sh
 ./tests/abi.sh
 ./tests/irq_registers.sh
-for test in offsets branches window add_edges registers nonleaf gaps leaf_gc dynamic_sum access aliases math_views app_matrix soak crosscheck workloads; do
+for test in offsets branches window length_loop add_edges registers nonleaf gaps leaf_gc dynamic_sum access aliases math_views app_matrix soak crosscheck workloads; do
     VIREL_TRACE_STEPS=20000000 python3 "tests/$test.py"
 done
