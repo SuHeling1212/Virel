@@ -4,7 +4,7 @@
 
 | 来源 | 职责 | 不应承担的职责 |
 | --- | --- | --- |
-| math.vir | gcd、lcm、sum、pow、abs、min、max、exp、ln、sqrt、三角函数和常量 | 宿主数学调用 |
+| math.vir | gcd、lcm、sum、floor、ceil、round、pow、abs、min、max、exp、ln、sqrt、三角函数和常量 | 宿主数学调用 |
 | arm64/LibSignatures.java | 内建函数签名和能力名称，供模块解析、影响分析和代码生成共用 | 算法实现 |
 | arm64/LibNumbers.java | 整数、分数、进位、精确除法与余数 | 将用户数值截断到一个寄存器 |
 | arm64/LibHeap.java | 堆内分配、标记、回收和空闲块合并 | 系统物理页分配、进程隔离 |

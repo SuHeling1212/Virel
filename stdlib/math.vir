@@ -1,4 +1,21 @@
 namespace math {
+    func floor(x) {
+        if intrinsic.denominator(x)==1 { return x }
+        if x<0 { return -intrinsic.quotient(-x)-1 }
+        return intrinsic.quotient(x)
+    }
+    func ceil(x) { return -math.floor(-x) }
+    func round(x) {
+        if intrinsic.denominator(x)==1 { return x }
+        a=math.abs(x)
+        q=intrinsic.quotient(a)
+        if a-q>=1/2 { q++ }
+        if x<0 { return -q }
+        return q
+    }
+    func sqrt(x) {
+        return intrinsic.isqrt(intrinsic.numerator(x))/intrinsic.isqrt(intrinsic.denominator(x))
+    }
     func gcd(x,y) {
         a=math.abs(x)
         b=math.abs(y)

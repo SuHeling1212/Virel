@@ -1005,6 +1005,7 @@ final class RuntimeArm64 {
         }return ret;
     }
     Ty coreType(String name,List<Ty> args,Node n){
+        if(name.startsWith("intrinsic.")&&!"<math>".equals(n.at().source()))throw error(n,"internal numeric primitive");
         if(args.size()!=LibSignatures.CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
         for(Ty t:args)if(t==Ty.VOID)throw error(n,"void argument to "+name);
         Ty t=args.get(0);
@@ -1034,8 +1035,12 @@ final class RuntimeArm64 {
             case "assert"->{zeroCmp(0);bc(EQ,"assert_trap");}
             case "boolean"->{if(t==Ty.INT){mov(1,0);imm(0,1);call("num_compare");zeroCmp(0);cset(0,NE);}else if(t==Ty.STRING){ld(0,0,0);zeroCmp(0);cset(0,NE);}}
             case "number"->{if(t==Ty.BOOL)call("num_encode");else if(t==Ty.STRING)call("number_parse");}
-            case "math.floor","math.ceil","math.round"->{imm(1,name.equals("math.floor")?0:name.equals("math.ceil")?1:2);call("math_round");}
-            case "math.sqrt"->call("math_sqrt");
+            case "intrinsic.numerator"->call("rat_split");
+            case "intrinsic.denominator"->{call("rat_split");mov(0,1);}
+            case "intrinsic.quotient"->{
+                call("rat_split");mov(2,0);mov(0,1);mov(1,2);call("math_quotient");
+            }
+            case "intrinsic.isqrt"->call("math_isqrt_exact");
         }return result;
     }
     record Closure(String key,List<Ty> captured){}
