@@ -817,30 +817,34 @@ final class RuntimeArm64 {
         return n.tag().equals("name")&&assigned.contains(n.value())&&types.get(n.value())==Ty.INT
             &&!consts.containsKey(n.value())&&registers.containsKey(n.value());
     }
+    // Direct control-flow comparisons. Only bypass expression materialization
+    // if RHS is a compact number or an initialized numeric slot. Preserve
+    // source order: the left expression may mutate that slot.
     void loopTest(Node n,String exit){
-        if(optLevel>=2&&n.tag().equals("binary")&&Set.of("<",">","<=",">=").contains(n.value())&&optStep()){
-            Node left=n.children().get(0),right=n.children().get(1);
-            if(cachedNumber(left)&&cachedNumber(right)){
-                int lhs=registers.get(left.value()),rhs=registers.get(right.value());
-                String slow=fresh("boxed"),body=fresh("body");
-                int fail=switch(n.value()){case "<"->GE;case ">"->LE;case "<="->GT;default->LT;};
-                andReg(3,lhs,rhs);testLowBit(3);bc(EQ,slow);
-                cmp(lhs,rhs);bc(fail,exit);branch(body);
-                label(slow);mov(1,lhs);mov(0,rhs);call("num_compare");zeroCmp(0);bc(fail,exit);
-                label(body);return;
-            }
+        int fail=switch(n.value()){
+            case "<"->GE;case ">"->LE;case "<="->GT;case ">="->LT;
+            case "=="->NE;case "!="->EQ;default->-1;
+        };
+        if(optLevel>=2&&n.tag().equals("binary")&&fail>=0&&optStep()){
+            Node left=n.children().getFirst(),right=n.children().getLast();
             Long bound=compactLiteral(right);
-            if(left.tag().equals("name")&&!consts.containsKey(left.value())&&types.get(left.value())==Ty.INT&&bound!=null){
-                boolean cached=registers.containsKey(left.value())&&assigned.contains(left.value());
-                if(!cached){load(left.value(),left);mov(1,0);}
-                numberLiteral(bound);
+            boolean local=right.tag().equals("name")&&assigned.contains(right.value())
+                &&types.get(right.value())==Ty.INT&&!consts.containsKey(right.value());
+            if(bound!=null||local){
+                int lhs=1,rhs=0;
+                if(cachedNumber(left))lhs=registers.get(left.value());
+                else{require(expr(left),Ty.INT,n);mov(1,0);}
+                if(bound!=null)numberLiteral(bound);
+                else if(cachedNumber(right))rhs=registers.get(right.value());
+                else readLocal(0,right.value());
                 String slow=fresh("boxed"),body=fresh("body");
-                int index=cached?registers.get(left.value()):1;
-                emit(0xf240001f|(index<<5));bc(EQ,slow); // TST index,#1
-                cmp(index,0);
-                int fail=switch(n.value()){case "<"->GE;case ">"->LE;case "<="->GT;default->LT;};
-                bc(fail,exit);branch(body);
-                label(slow);if(cached)mov(1,index);call("num_compare");zeroCmp(0);bc(fail,exit);
+                if(bound==null){andReg(3,lhs,rhs);testLowBit(3);}
+                else testLowBit(lhs);
+                bc(EQ,slow);cmp(lhs,rhs);bc(fail,exit);branch(body);
+                label(slow);
+                if(lhs!=1)mov(1,lhs);
+                if(rhs!=0)mov(0,rhs);
+                call("num_compare");zeroCmp(0);bc(fail,exit);
                 label(body);return;
             }
         }
@@ -1418,7 +1422,7 @@ final class RuntimeArm64 {
             else if(optLevel>=1&&x.tag().equals("postfix")&&x.children().getFirst().tag().equals("name"))
                 unary(new Node("unary",x.value(),x.at(),x.children()));
             else expr(x);}
-        case "if"->{require(expr(n.children().get(0)),Ty.BOOL,n);String no=fresh("else"),end=fresh("ifend");zeroCmp(0);bc(EQ,no);Set<String> before=new LinkedHashSet<>(assigned);statement(n.children().get(1));Set<String> yes=new LinkedHashSet<>(assigned);branch(end);label(no);assigned=new LinkedHashSet<>(before);if(n.children().size()>2)statement(n.children().get(2));assigned.retainAll(yes);label(end);}
+        case "if"->{String no=fresh("else"),end=fresh("ifend");loopTest(n.children().get(0),no);Set<String> before=new LinkedHashSet<>(assigned);statement(n.children().get(1));Set<String> yes=new LinkedHashSet<>(assigned);branch(end);label(no);assigned=new LinkedHashSet<>(before);if(n.children().size()>2)statement(n.children().get(2));assigned.retainAll(yes);label(end);}
         case "while"->{
             String start=fresh("while"),exit=fresh("exit");
             Set<String> before=new LinkedHashSet<>(assigned);
