@@ -55,3 +55,23 @@ f=items[0]["k"]
 io.println(f(5))"""
 for level in (0,2,3):
     assert guest(src,4096,1,level)==[42]
+
+# Both inherited and derived fields must be traced, even when bools
+# precede, separate and follow the reference-bearing fields.
+src="""class Box { n=0 }
+class Parent { first=true; left=new Box(); mid=false }
+class Pair extends Parent { right=new Box(); last=true }
+func makePair() {
+    p=new Pair()
+    p.left.n=123456789012345678901234567890
+    p.right.n=7/11
+    return p
+}
+p=makePair()
+i=0
+while i<600 { junk=Memory.allocate(192); i++ }
+io.println(number(p.left.n==123456789012345678901234567890))
+io.println(number(p.right.n==7/11))
+"""
+for level in (0,2,3):
+    assert guest(src,4096,2,level)==[1,1]

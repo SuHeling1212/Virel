@@ -1,6 +1,28 @@
 import java.util.*;
 
 final class LibHeap {
+    // Dispatch on the dynamic class, including inherited fields. A number is
+    // a possible edge (large integers and fractions live in the heap).
+    // Booleans, padding and the two instance header words are never edges.
+    private static void traceInstances(RuntimeArm64 rt) {
+        rt.label("gc_instance");
+        rt.ld(21,19,8);
+        for(var k:rt.classes.values()){
+            rt.imm(3,k.id);
+            rt.cmp(21,3);
+            rt.bc(RuntimeArm64.EQ,"gc_fields_"+k.id);
+        }
+        rt.branch("trap");
+        for(var k:rt.classes.values()){
+            rt.label("gc_fields_"+k.id);
+            for(var f:k.fields.values()){
+                if(f.type()==RuntimeArm64.Ty.BOOL)continue;
+                rt.ld(0,19,f.offset());
+                rt.call("mark_pointer");
+            }
+            rt.branch("gc_work");
+        }
+    }
     static void bitmapAddress(RuntimeArm64 rt) {
         // x9..x13 are invariant during collection. LSLV masks to six bits.
         rt.sub(2, 0, 9);
@@ -261,6 +283,11 @@ final class LibHeap {
         rt.subi(3,19,8);
         rt.ld(3,3,0);
         rt.subi(3,3,MARK+1);
+        if(!rt.classes.isEmpty()){
+            rt.imm(4,INSTANCE-1);
+            rt.cmp(3,4);
+            rt.bc(RuntimeArm64.EQ,"gc_instance");
+        }
         rt.madd(19,3,10,19);
         rt.label("gc_payload");
         rt.cmp(19, 20);
@@ -270,6 +297,7 @@ final class LibHeap {
         rt.addi(19, 19, 8);
         rt.branch("gc_payload");
 
+        if(!rt.classes.isEmpty())traceInstances(rt);
         rt.label("gc_sweep_start");
         rt.mov(28, 24); // discard the entire unreachable suffix at once
         rt.imm(19, rt.HEAP_START);
