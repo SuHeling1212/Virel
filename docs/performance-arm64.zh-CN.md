@@ -87,3 +87,12 @@ O3 默认尝试 opt-19。VIREL_LLVM_OPT 可指定 opt 的路径，设为 off 禁
 - 含对象方法、设备操作、异常、未知调用等副作用的区域不能整体折叠。暂不导入常规指针、向量、任意动态循环或 LLVM 内存变换结果。运行完整流水线不表示所有 pass 都会在这些输入上产生可采纳结果。
 
 执行 python3 tests/llvm_regions.py 可核对启用与关闭优化的 guest 输出、重复构建、缺少工具以及错误候选的回退。本次 LLVM 19.1.7 测得三个样例的 ELF 字节数分别为比较 41804 → 41672、跨函数 41808 → 41368、封闭控制流 47188 → 42616。数据衡量体积，不能作为时间加速比。
+
+## CI 跨语言对照
+
+原生验收通过 `tests/k0.sh` 运行两组测试。两组共享 `tests/workloads.py` 的输入、期望值和 C 源码。Actions 摘要及日志中保留中位数、最大值和按运行顺序排列的原始 JSON 样本。结果不符时验收失败，耗时只供观察。
+
+- `VIREL_CLANG=clang-19 python3 tests/workloads.py` 在 QEMU icount 下对照 Virel 和 C。摘要展示 O3 三次独立启动的 guest ticks。原八项几何平均值仍排除新增的 sieve。
+- `python3 tests/host_bench.py` 用宿主机 C（CC 或 cc，O3）、Java 21 和 Python 3 各预热 500 次，随后连续测量七次。单位为纳秒，计时包含输入生成和结果计算，排除程序启动、编译和输出。微秒级任务容易受到调度、计时器与 JIT 的影响。两表的 C 基线分别运行，不能据此换算 Virel 与 Java 或 Python 的真机速度。
+
+primes 逐个试除，sieve 使用埃氏筛，两者均应得到 168。sortKeys 对 96 个确定性输入做插入排序并校验位置加权和。

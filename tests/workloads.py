@@ -32,6 +32,18 @@ func primes(n) {
     }
     return count
 }
+func sieve(n) {
+    marks=array.fill(n+1,0); count=0; i=2
+    while i<=n {
+        if marks[i]==0 {
+            count++
+            j=i*i
+            while j<=n { marks[j]=1; j=j+i }
+        }
+        i++
+    }
+    return count
+}
 func fib(n) {
     if n<2 { return n }
     return fib(n-1)+fib(n-2)
@@ -109,6 +121,16 @@ W virel_u64_1_primes(W n){
     }
     return count;
 }
+W virel_u64_1_sieve(W n){
+    if(n>1000)return 0;
+    W marks[1001],count=0;
+    for(W i=0;i<=n;i++)marks[i]=0;
+    for(W i=2;i<=n;i++)if(!marks[i]){
+        count++;
+        for(W j=i*i;j<=n;j+=i)marks[j]=1;
+    }
+    return count;
+}
 W virel_u64_1_fib(W n){
     if(n<2)return n;
     return virel_u64_1_fib(n-1)+virel_u64_1_fib(n-2);
@@ -162,7 +184,7 @@ def references():
     keys=sorted((i*73+29)%101 for i in range(96))
     return {
         'gcdBatch':(1000,sum(math.gcd(i*37+17,i*13+51) for i in range(1,1001))),
-        'primes':(1000,168),'fib':(16,987),
+        'primes':(1000,168),'sieve':(1000,168),'fib':(16,987),
         'sortKeys':(96,sum(i*k for i,k in enumerate(keys,1))),
         'objects':(2000,x*1000+y),
         'gray':(4096,sum((77*a[i%256]+150*((i*53+17)%256)+29*((i*7+11)%256))>>8 for i in range(4096))),
@@ -216,12 +238,19 @@ io.println(ticks)
                     '--mmu','on','--neon',os.environ.get('VIREL_NEON','off'),'--allow-hardware','counter','--native-object',obj,
                     '--opt-level',str(level)],check=True)
             runs=[measure(image,cases) for _ in range(3)]
+            if level==3:
+                from host_bench import publish
+                publish("ARM64 QEMU icount O3", "guest ticks", cases, {
+                    lang: {k: [r[k][i] for r in runs] for k in cases}
+                    for i,lang in enumerate(("C","Virel"))
+                })
             ratios=[]
             for name in cases:
                 v,c=[statistics.median(r[name][i] for r in runs) for i in (0,1)]
-                ratios.append(v/c)
+                if name != 'sieve':  # Keep the historical eight-case mean comparable.
+                    ratios.append(v/c)
                 print(name,v,c,round(v/c,2))
-            print('geometric mean',statistics.geometric_mean(ratios))
+            print('geometric mean (original eight)',statistics.geometric_mean(ratios))
 
     # Diagnostic only. Same access pattern at each capacity. Exclude setup
     # from the timed region and exclude these probes from the geometric mean.
