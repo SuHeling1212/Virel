@@ -36,3 +36,33 @@ for _ in range(16):
     want.append(sum(n*(n-1)//2+8*n for n in values))
 for level in (0,2,3):
     assert guest('\n'.join(source),16384,len(want),level)==want
+
+# A dead write on one branch must not destroy live-through parameters.
+flow = """
+func flow(n,m,k) {
+    x=0
+    y=0
+    s=0
+    while x<n {
+        x++
+        if x==k { y=0; continue }
+        if x>m { break }
+        y=0
+        while y<x { y++; s=s+y }
+        if y>k { y=7 } else { s=s+x }
+    }
+    return s+k+m
+}
+"""
+want=[]
+for _ in range(60):
+    n,m,k=[rng.randrange(1,22) for _ in range(3)]
+    flow+=f'io.println(flow({n},{m},{k}))\n'
+    s=0
+    for x in range(1,n+1):
+        if x==k: continue
+        if x>m: break
+        s+=x*(x+1)//2+(x if x<=k else 0)
+    want.append(s+k+m)
+for level in (0,2,3):
+    assert guest(flow,16384,len(want),level)==want
