@@ -9,14 +9,16 @@ final class LibHeap {
         rt.madd(3, 3, 10, 12);
         rt.lslv(4, 13, 2);
     }
-    // Header states: 0 free, 1 traced, 2 pointer-free. Mark adds two.
-    private record Layout(String name, boolean zero, boolean traced) {
-        int state(){return traced?1:2;}
-        String slow(){return traced?"alloc_slow":"leaf_slow";}
+    // Zero denotes a free block. The first three states encode how many
+    // metadata words precede tagged values. Leaf blocks never enter the queue.
+    private static final int CAPTURES=1, SEQUENCE=2, INSTANCE=3, LEAF=4, MARK=4;
+    private record Layout(String name, boolean zero, int state) {
+        String slow(){return "slow_layout_"+state;}
     }
     private static final List<Layout> layouts=List.of(
-        new Layout("overwrite",false,true),new Layout("leaf_full",false,false),
-        new Layout("leaf",true,false),new Layout("array",true,true));
+        new Layout("overwrite",false,SEQUENCE),new Layout("leaf_full",false,LEAF),
+        new Layout("closure",true,CAPTURES),new Layout("instance",true,INSTANCE),
+        new Layout("leaf",true,LEAF),new Layout("array",true,SEQUENCE));
     // x4 is the rejected bump end. Only use the allocator scratch registers.
     // Overwrite callers fill the entire payload before the next safepoint.
     // A short tail goes to the slow allocator so no slack is left uninitialized.
@@ -85,7 +87,7 @@ final class LibHeap {
         if(!layout.zero){rt.ret();return;}
         rt.addi(3, 0, 8);
         // The ordinary array entry falls through into the zero loop.
-        if(!layout.traced)rt.branch("alloc_fast_zero");
+        if(layout!=layouts.getLast())rt.branch("alloc_fast_zero");
     }
     static void heapRuntime(RuntimeArm64 rt) {
         // Bump and reuse know the layout statically. The saved scratch x5
@@ -104,11 +106,11 @@ final class LibHeap {
 
         // Slow path snapshots every caller register that can hold a live reference.
         // x3/x4 are scratch at this interface and may be overwritten by the stack guard.
-        rt.label("leaf_slow");
-        rt.imm(5, 2);
-        rt.branch("alloc_snapshot");
-        rt.label("alloc_slow");
-        rt.imm(5, 1);
+        for(int state=CAPTURES;state<=LEAF;state++){
+            rt.label("slow_layout_"+state);
+            rt.imm(5,state);
+            rt.branch("alloc_snapshot");
+        }
         rt.label("alloc_snapshot");
         rt.subi(31, 31, 256);
         rt.imm(3, rt.STACK_BOTTOM);
@@ -253,6 +255,13 @@ final class LibHeap {
         rt.subi(20, 19, 16);
         rt.ld(21, 20, 0);
         rt.add(20, 20, 21);
+        // The header now contains MARK + layout. Skip the sequence length
+        // (also the rational tag) or both instance header words. Bound
+        // functions may capture another function at offset zero.
+        rt.subi(3,19,8);
+        rt.ld(3,3,0);
+        rt.subi(3,3,MARK+1);
+        rt.madd(19,3,10,19);
         rt.label("gc_payload");
         rt.cmp(19, 20);
         rt.bc(RuntimeArm64.HS, "gc_work");
@@ -266,7 +275,7 @@ final class LibHeap {
         rt.imm(19, rt.HEAP_START);
         rt.mov(22, 19); // end of previous live block
         rt.imm(23, rt.bitmapEnd);
-        rt.imm(4, 3);
+        rt.imm(4, MARK+1);
         rt.label("gc_sweep_loop");
         rt.cmp(19, 28);
         rt.bc(RuntimeArm64.HS, "gc_trim");
@@ -275,7 +284,7 @@ final class LibHeap {
         rt.ld(3, 19, 8);
         rt.cmp(3, 4);
         rt.bc(RuntimeArm64.LO, "gc_sweep_next");
-        rt.subi(3, 3, 2);
+        rt.subi(3, 3, MARK);
         rt.st(3, 19, 8);
         rt.cmp(22, 19);
         rt.bc(RuntimeArm64.EQ, "gc_live");
@@ -317,7 +326,7 @@ final class LibHeap {
         rt.subi(6, 0, 8);
         rt.ld(7, 6, 0);
         // The bitmap excludes free blocks. Only traced payloads enter the worklist.
-        rt.imm(2, 2);
+        rt.imm(2, LEAF);
         rt.cmp(7, 2);
         rt.bc(RuntimeArm64.HI, "mark_done");
         // Include pointer-free blocks even though they skip the worklist.
@@ -328,7 +337,7 @@ final class LibHeap {
         rt.add(24, 24, 3);
         rt.label("mark_below_top");
         rt.cmp(7, 2);
-        rt.addi(2, 7, 2);
+        rt.addi(2, 7, MARK);
         rt.st(2, 6, 0);
         rt.bc(RuntimeArm64.EQ, "mark_done");
         rt.imm(3, rt.MARK_END);

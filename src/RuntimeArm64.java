@@ -380,7 +380,7 @@ final class RuntimeArm64 {
         if(init!=null&&!init.exported&&currentClass!=k)throw error(n,"private constructor "+k.name);
         List<Ty> args=new ArrayList<>();args.add(k.type);
         for(Node a:n.children()){Ty t=expr(a);requireValue(t,a);args.add(t);push(0);}
-        imm(0,k.fields.size()+1);call("alloc_array");imm(1,1);st(1,0,0);imm(1,k.id);st(1,0,8);push(0);
+        imm(0,k.fields.size()+1);call("alloc_instance");imm(1,1);st(1,0,0);imm(1,k.id);st(1,0,8);push(0);
         Klass caller=currentClass;
         for(Field f:k.fields.values()){currentClass=f.owner;require(expr(f.initial),f.type,f.initial);ld(1,31,0);st(0,1,f.offset);}
         currentClass=caller;
@@ -1124,7 +1124,7 @@ final class RuntimeArm64 {
         if(name.equals("bind")){
             List<Ty> args=new ArrayList<>();
             for(int i=1;i<=count;i++){args.add(expr(n.children().get(i)));if(i>1)push(0);}
-            Ty result=bindType(args,n);imm(0,count-1);call("alloc_array");
+            Ty result=bindType(args,n);imm(0,count-1);call("alloc_closure");
             for(int i=count-1;i>0;i--){pop(9);st(9,0,i*8);}
             return result;
         }

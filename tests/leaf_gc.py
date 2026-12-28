@@ -41,3 +41,17 @@ io.println(number(s[1]=="🐦"))
 for level in (0,2,3):
     assert guest(src,4096,2,level)==[72,1]
 print('array roots and Unicode passed')
+
+# Keep the first field, first array slot, map and captured function alive
+# while unrelated regions churn through the free list.
+src="""class Cell { v=0 }
+class Holder { cell=new Cell() }
+func read(h,x) { return h.cell.v+x }
+func make() { h=new Holder(); h.cell.v=37; return bind(read,h) }
+items=[{"k":make()}]
+i=0
+while i<500 { scratch=Memory.allocate(128); i++ }
+f=items[0]["k"]
+io.println(f(5))"""
+for level in (0,2,3):
+    assert guest(src,4096,1,level)==[42]
