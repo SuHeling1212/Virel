@@ -84,7 +84,7 @@ final class RuntimeArm64 {
         if(bytes<1024||bytes>HEAP_END-HEAP_START||bytes%8!=0)throw new IllegalArgumentException("heap budget must be 1024..16777216 bytes, divisible by 8");
         heapEnd=HEAP_START+bytes;bitmapEnd=BITMAP_START+((bytes+511)/512)*8;
     }
-    static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, GE=10, LT=11, GT=12, LE=13;
+    static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, LS=9, GE=10, LT=11, GT=12, LE=13;
     static final class Ty {
         static final Ty NULL=new Ty("null",null),INT=new Ty("INT",null),BOOL=new Ty("BOOL",null),ARRAY=new Ty("ARRAY",null,INT),STRING=new Ty("STRING",null),MEMORY=new Ty("MemoryRegion",null),UART=new Ty("UART",null),REGISTER=new Ty("HardwareRegister",null),VOID=new Ty("VOID",null),UNKNOWN=new Ty("UNKNOWN",null);
         final String label;final Klass klass;final Ty element,mapValue;final String functionKey;

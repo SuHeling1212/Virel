@@ -39,3 +39,10 @@ for lev in 0 2 3; do
     ./virelc --target arm64-virt-runtime "$t/loops.vir" -o "$t/elf" --opt-level "$lev"
     run_image "$t/elf" '10\n39/2\n10\n1073741830\n0\n3\n[2, 0, 3, 1, 4, 2, 0, 3]\n[3, 0, 5, 2, 7, 4, 1, 6]\n1208925819614629174706176'
 done
+for expr in 'a[i-1]' 'a[i+1]' 'a[i]'; do
+    echo "a=[1,2,3]; i=0; s=0; while i<=3 { s=s+$expr; i++ }; io.println(s)" >"$t/oob.vir"
+    for lev in 2 3; do
+        ./virelc --target arm64-virt-runtime "$t/oob.vir" -o "$t/oob" --opt-level "$lev"
+        run_image "$t/oob" 'Virel trap: collection bounds or heap capacity violation'
+    done
+done

@@ -5,6 +5,6 @@ cd "$(dirname "$0")/.."
 ./tools/build-bootstrap.sh
 ./tests/abi.sh
 ./tests/irq_registers.sh
-for test in offsets add_edges registers nonleaf gaps dynamic_sum access aliases math_views app_matrix soak crosscheck workloads; do
+for test in offsets window add_edges registers nonleaf gaps dynamic_sum access aliases math_views app_matrix soak crosscheck workloads; do
     VIREL_TRACE_STEPS=20000000 python3 "tests/$test.py"
 done

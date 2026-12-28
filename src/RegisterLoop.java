@@ -19,7 +19,22 @@ final class RegisterLoop {
     private final String slow,retry;
     private String index;
     private long indexMax=MAX;
-    private final Map<String,Value> elements=new HashMap<>();
+    private record Element(String array,int offset){}
+    private final Map<Element,Value> elements=new HashMap<>();
+    private final Map<String,Integer> lastOffset=new HashMap<>();
+    private int firstIndex;
+    private int offset(Node subscript){
+        int delta=0;
+        if(subscript.tag().equals("binary")){
+            need(Set.of("+","-").contains(subscript.value()));
+            Long c=a.compactLiteral(right(subscript));
+            need(c!=null&&c<=4094);
+            delta=c.intValue()*(subscript.value().equals("+")?1:-1);
+            subscript=left(subscript);
+        }
+        need(subscript.tag().equals("name")&&subscript.value().equals(index));
+        return delta;
+    }
     private record Value(int reg,long max){}
     RegisterLoop(RuntimeArm64 backend){
         a=backend;slow=a.fresh("scalar");retry=a.fresh("resume");
@@ -42,9 +57,12 @@ final class RegisterLoop {
         need(a.assigned.contains(key)&&a.types.get(key)==RuntimeArm64.Ty.INT&&!a.consts.containsKey(key));
         return new Value(inputs.computeIfAbsent(key,k->pin()),key.equals(index)?indexMax:MAX);
     }
-    private int array(Node n){
-        need(n.tag().equals("index")&&left(n).tag().equals("name")&&right(n).tag().equals("name")
-                &&index.equals(right(n).value()));
+    private int array(Node n,boolean store){
+        need(n.tag().equals("index")&&left(n).tag().equals("name"));
+        int delta=offset(right(n));
+        need(!store||delta==0);
+        firstIndex=Math.max(firstIndex,-delta);
+        lastOffset.merge(left(n).value(),delta,Math::max);
         String key=left(n).value();
         need(a.assigned.contains(key)&&a.types.get(key)==RuntimeArm64.Ty.ARRAY&&!writes.containsKey(key));
         return arrays.computeIfAbsent(key,k->pin());
@@ -60,11 +78,16 @@ final class RegisterLoop {
             int r=take();body.add(()->a.imm(r,c));return new Value(r,c);
         }
         if(n.tag().equals("index")){
-            int arr=array(n),i=inputs.get(index);
-            String name=left(n).value();
+            int arr=array(n,false),i=inputs.get(index),delta=offset(right(n));
+            Element name=new Element(left(n).value(),delta);
             if(elements.containsKey(name))return elements.get(name);
             int r=take();
-            body.add(()->{a.imm(16,8);a.madd(16,i,16,arr);a.ld(r,16,8);decode(r,retry);});
+            body.add(()->{
+                a.imm(16,8);
+                if(delta<0){a.subi(17,i,-delta);a.madd(16,17,16,arr);}
+                else a.madd(16,i,16,arr);
+                a.ld(r,16,8*(1+Math.max(0,delta)));decode(r,retry);
+            });
             Value element=new Value(r,MAX);
             elements.put(name,element);pinned.add(r);return element;
         }
@@ -106,22 +129,23 @@ final class RegisterLoop {
     }
     private void plan(Node loop,String exit){
         Node cond=left(loop),block=right(loop);
-        need(cond.tag().equals("binary")&&cond.value().equals("<")&&left(cond).tag().equals("name"));
+        need(cond.tag().equals("binary")&&Set.of("<","<=").contains(cond.value())&&left(cond).tag().equals("name"));
         need(block.tag().equals("block")&&block.children().size()>=2&&block.children().size()<=20);
+        boolean inclusive=cond.value().equals("<=");
         index=left(cond).value();
         Node inc=right(block);need(inc.tag().equals("expression"));inc=left(inc);
         need(inc.tag().equals("postfix")&&inc.value().equals("++")&&left(inc).tag().equals("name")&&left(inc).value().equals(index));
         int counter=input(index).reg;
         Node bound=right(cond);Long b=a.compactLiteral(bound);
-        need(bound.tag().equals("name")||b!=null&&b<=MAX);
+        need((bound.tag().equals("name")&&!index.equals(bound.value()))||(b!=null&&b<=MAX));
         Value limit=expr(bound);
         // The unsigned entry guard and unit stride prove this for every body execution.
-        if(b!=null&&b>0)indexMax=b-1;
+        if(b!=null&&b>0)indexMax=inclusive?b:b-1;
         for(Node n:block.children().subList(0,block.children().size()-1)){
             need(n.tag().equals("assign")&&n.value().equals("="));
             Node target=left(n);Value v=expr(right(n));
             if(target.tag().equals("index")){
-                array(target);String key=left(target).value();
+                array(target,true);String key=left(target).value();
                 need(a.uniqueSlots.containsKey(key));writes.put(key,v);
             }else{
                 String key=target.value();
@@ -143,9 +167,16 @@ final class RegisterLoop {
         a.imm(15,MAX);
         inputs.forEach((name,r)->{a.readLocal(r,name);decode(r,slow);});
         literals.forEach((k,r)->a.imm(r,k));
-        a.cmp(counter,limit.reg);a.bc(RuntimeArm64.HS,exit);
+        a.cmp(counter,limit.reg);a.bc(inclusive?RuntimeArm64.HI:RuntimeArm64.HS,exit);
+        if(firstIndex>0){a.imm(16,firstIndex);a.cmp(counter,16);a.bc(RuntimeArm64.LO,slow);}
         arrays.forEach((name,r)->{
-            a.ld(r,29,a.slots.get(name));a.ld(16,r,0);a.cmp(16,limit.reg);a.bc(RuntimeArm64.LO,slow);
+            a.ld(r,29,a.slots.get(name));a.ld(16,r,0);
+            // The entry guard bounds limit by MAX. The exclusive end
+            // plus the largest offset fits even when the loop is inclusive.
+            int extra=lastOffset.get(name)+(inclusive?1:0);
+            if(extra>0)a.addi(17,limit.reg,extra);
+            else if(extra<0)a.subi(17,limit.reg,-extra);
+            a.cmp(16,extra==0?limit.reg:17);a.bc(RuntimeArm64.LO,slow);
             if(writes.containsKey(name)){a.ld(16,29,a.uniqueSlots.get(name));a.zeroCmp(16);a.bc(RuntimeArm64.EQ,slow);}
         });
         a.label(head);body.forEach(Runnable::run);
@@ -155,7 +186,7 @@ final class RegisterLoop {
         values.forEach((name,v)->{
             if(inputs.containsKey(name))a.mov(inputs.get(name),v.reg);
         });
-        a.addi(counter,counter,1);a.cmp(counter,limit.reg);a.bc(RuntimeArm64.LO,head);
+        a.addi(counter,counter,1);a.cmp(counter,limit.reg);a.bc(inclusive?RuntimeArm64.LS:RuntimeArm64.LO,head);
         spill();a.branch(exit);a.label(retry);spill();a.label(slow);
     }
     private void decode(int reg,String fail){
