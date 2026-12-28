@@ -46,7 +46,7 @@ final class Impact {
                 if(p!=null){edge(ctrl,control(p.key));for(int i=0;i<args.size();i++)edge(args.get(i),var(p.key,p.params.get(i).value()));edge(ret(p.key),out);String e=point(scope,n,"invoke-effects");edge(effects(p.key),e);edge(ctrl,e);edge(e,effects(scope));}
                 else if(name.equals("io.print")||name.equals("io.println")||name.equals("io.write")||name.equals("hardware.halt")||name.equals("assert")){
                     String sink=point(scope,n,"effect:"+name);for(String a:args)edge(a,sink);edge(ctrl,sink);edge(sink,out);edge(sink,effects(scope));
-                }else if(PURE.contains(name)||RuntimeArm64.CORE_BUILTINS.containsKey(name)||(RuntimeArm64.ARRAY_BUILTINS.containsKey(name)&&!Set.of("array.map","array.filter").contains(name))||RuntimeArm64.TEXT_BUILTINS.containsKey(name)){for(String a:args)edge(a,out);if(name.equals("Memory.sizeOf"))edge(STATE,out);}
+                }else if(PURE.contains(name)||LibSignatures.CORE_BUILTINS.containsKey(name)||(LibSignatures.ARRAY_BUILTINS.containsKey(name)&&!Set.of("array.map","array.filter").contains(name))||LibSignatures.TEXT_BUILTINS.containsKey(name)){for(String a:args)edge(a,out);if(name.equals("Memory.sizeOf"))edge(STATE,out);}
                 else {for(String a:args)edge(a,out);edge(ctrl,out);external(out);edge(out,effects(scope));if(!name.equals("device.get")&&!name.equals("hardware.register"))edge(out,STATE);}
             }
             case "methodcall","supercall","supermethod","new"->{

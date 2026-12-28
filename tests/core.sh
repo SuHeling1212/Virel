@@ -37,6 +37,8 @@ trapcase 'x=math.sqrt(2)' 'Virel trap: square root requires a nonnegative exact 
 trapcase 'x=math.sqrt(-1)' 'Virel trap: square root requires a nonnegative exact rational square'
 trapcase 'x=math.sqrt(4/3)' 'Virel trap: square root requires a nonnegative exact rational square'
 trapcase 'x=math.gcd(1/2,3)' 'Virel trap: integer, division or stack safety violation'
+trapcase 'x=math.gcd(1/2,0)' 'Virel trap: integer, division or stack safety violation'
+trapcase 'x=math.lcm(0,1/2)' 'Virel trap: integer, division or stack safety violation'
 reject() {
     printf '%s\n' "$1" > "$TMP/bad.vir"
     if ./virelc --target arm64-virt-runtime "$TMP/bad.vir" -o "$TMP/bad.elf"; then exit 1; fi

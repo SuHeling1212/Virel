@@ -67,7 +67,7 @@ final class Modules {
             for(Node x:n.children().get(0).children())collect(m,x,inner,exported);
         }else if(n.tag().equals("func")||n.tag().equals("const")||n.tag().equals("class")){
             String q=qualify(scope,n.value()), key=q+(n.tag().equals("func")?"/"+(n.children().size()-1):"");
-            if(Set.of("io.print","io.println","hardware.halt","array.empty","array.fill","bind","function").contains(q)||RuntimeArm64.STRING_BUILTINS.containsKey(q)||RuntimeArm64.MAP_BUILTINS.containsKey(q)||(RuntimeArm64.CORE_BUILTINS.containsKey(q)&&!q.startsWith("math."))||RuntimeArm64.IO_BUILTINS.containsKey(q)||RuntimeArm64.TEXT_BUILTINS.containsKey(q)||RuntimeArm64.ARRAY_BUILTINS.containsKey(q)||RuntimeArm64.CAP_BUILTINS.contains(q))throw fail(n,"reserved built-in name: "+q);
+            if(Set.of("io.print","io.println","hardware.halt","array.empty","array.fill","bind","function").contains(q)||LibSignatures.STRING_BUILTINS.containsKey(q)||LibSignatures.MAP_BUILTINS.containsKey(q)||(LibSignatures.CORE_BUILTINS.containsKey(q)&&!q.startsWith("math."))||LibSignatures.IO_BUILTINS.containsKey(q)||LibSignatures.TEXT_BUILTINS.containsKey(q)||LibSignatures.ARRAY_BUILTINS.containsKey(q)||LibSignatures.CAP_BUILTINS.contains(q))throw fail(n,"reserved built-in name: "+q);
             Symbol sym=new Symbol(key,m.prefix+q,scope,exported,n);
             if(m.own.putIfAbsent(key,sym)!=null||m.imported.containsKey(key))throw fail(n,"duplicate or imported definition: "+key);
             definitions.add(new Definition(sym,m));

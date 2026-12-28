@@ -1,4 +1,22 @@
 namespace math {
+    func gcd(x,y) {
+        a=math.abs(x)
+        b=math.abs(y)
+        if b==0 { return a+a%1 }
+        while b!=0 { r=a%b; a=b; b=r }
+        return a
+    }
+    func lcm(x,y) {
+        g=math.gcd(x,y)
+        if g==0 { return 0 }
+        return math.abs((x/g)*y)
+    }
+    func sum(xs) {
+        i=0
+        s=0
+        while i<#xs { s=s+xs[i]; i++ }
+        return s
+    }
     func pow(base,exponent) { return base**exponent }
     func abs(x) { if x<0 { return -x }; return x }
     func min(x,y) { if x<y { return x }; return y }

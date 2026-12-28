@@ -91,50 +91,6 @@ final class LibCore {
         rt.label("math_round_done");
         rt.restoreBig();
 
-        rt.label("math_gcd");
-        rt.ifRat(0, "trap");
-        rt.ifRat(1, "trap");
-        rt.saveBig();
-        rt.mov(19, 0);
-        rt.mov(20, 1);
-        rt.mov(24, 2);
-        rt.call("math_abs");
-        rt.mov(19, 0);
-        rt.mov(0, 20);
-        rt.call("math_abs");
-        rt.mov(20, 0);
-        rt.mov(22, 19);
-        rt.mov(23, 20);
-        rt.label("math_gcd_loop");
-        rt.imm(3, 1);
-        rt.cmp(20, 3);
-        rt.bc(RuntimeArm64.EQ, "math_gcd_done");
-        rt.mov(1, 19);
-        rt.mov(0, 20);
-        rt.imm(2, 1);
-        rt.call("int_divrem");
-        rt.mov(19, 20);
-        rt.mov(20, 0);
-        rt.branch("math_gcd_loop");
-        rt.label("math_gcd_done");
-        rt.mov(0, 19);
-        rt.zeroCmp(24);
-        rt.bc(RuntimeArm64.EQ, "math_gcd_return");
-        rt.imm(3, 1);
-        rt.cmp(22, 3);
-        rt.bc(RuntimeArm64.EQ, "math_lcm_zero");
-        rt.cmp(23, 3);
-        rt.bc(RuntimeArm64.EQ, "math_lcm_zero");
-        rt.mov(1, 22);
-        rt.imm(2, 0);
-        rt.call("int_divrem");
-        rt.mov(1, 23);
-        rt.call("int_mul");
-        rt.branch("math_gcd_return");
-        rt.label("math_lcm_zero");
-        rt.imm(0, 1);
-        rt.label("math_gcd_return");
-        rt.restoreBig();
 
         // Truncated nonnegative quotient built from exact division and remainder.
         rt.label("math_quotient");
@@ -244,27 +200,6 @@ final class LibCore {
         rt.text("Virel trap: square root requires a nonnegative exact rational square\r\n");
         rt.branch("halt");
 
-        rt.label("math_sum");
-        rt.saveBig();
-        rt.mov(19, 0);
-        rt.ld(22, 19, 0);
-        rt.imm(20, 0);
-        rt.imm(21, 1);
-        rt.label("math_sum_loop");
-        rt.cmp(20, 22);
-        rt.bc(RuntimeArm64.HS, "math_sum_done");
-        rt.imm(3, 8);
-        rt.madd(4, 20, 3, 19);
-        rt.ld(0, 4, 8);
-        rt.mov(1, 21);
-        rt.imm(2, 0);
-        rt.call("num_addsub");
-        rt.mov(21, 0);
-        rt.addi(20, 20, 1);
-        rt.branch("math_sum_loop");
-        rt.label("math_sum_done");
-        rt.mov(0, 21);
-        rt.restoreBig();
 
         // Exact signed integer, finite decimal or numerator/denominator string.
         // No whitespace, exponent notation or implicit coercions.

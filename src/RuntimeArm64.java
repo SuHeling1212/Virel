@@ -176,22 +176,13 @@ final class RuntimeArm64 {
         Klass(Node n,String label,int id){node=n;key=n.value();name=key.substring(key.lastIndexOf('$')+1);printLabel=label;printBody=label+"_body";this.id=id;type=new Ty("OBJECT("+name+")",this);}
     }
     final Map<String,Klass> classes=new LinkedHashMap<>();Klass currentClass;
-    static final Map<String,Integer> STRING_BUILTINS=Map.of("string",1,"string.length",1,"string.codePointAt",2,"string.fromCodePoint",1,"string.slice",3,"string.indexOf",2,"string.contains",2);
-    static final Map<String,Integer> MAP_BUILTINS=Map.of("map.get",2,"map.put",3,"map.remove",2,"map.contains",2,"map.keys",1,"map.values",1,"map.merge",2,"map.empty",1);
-    static final Map<String,Integer> IO_BUILTINS=Map.of("io.readKey",0,"io.readLine",0,"io.read",1,"io.write",1);
 
-    static final Map<String,Integer> TEXT_BUILTINS=Map.of("string.split",2,"string.join",2,"string.replace",3,"string.trim",1,"string.upper",1,"string.lower",1,"string.encode",1,"string.decode",1);
     boolean needsCaseTables;
-    static final Map<String,Integer> ARRAY_BUILTINS=Map.ofEntries(Map.entry("array.append",2),Map.entry("array.insert",3),Map.entry("array.remove",2),Map.entry("array.slice",3),Map.entry("array.concat",2),Map.entry("array.reverse",1),Map.entry("array.contains",2),Map.entry("array.indexOf",2),Map.entry("array.sort",1),Map.entry("array.map",2),Map.entry("array.filter",2));
     record CallbackKey(Ty fn,Ty element,boolean filter){}
     final Map<CallbackKey,String> callbackLabels=new LinkedHashMap<>();
     boolean callbackBuiltin(String name){return name.equals("array.map")||name.equals("array.filter");}
     Ty callbackResult(String name,Ty source,Ty result,Node n){if(result==Ty.UNKNOWN)return Ty.UNKNOWN;if(name.equals("array.filter")){require(result,Ty.BOOL,n);return source;}requireValue(result,n);return arrayOf(result,n);}
     final Map<Ty,String> arrayFindLabels=new LinkedHashMap<>();
-    static final Map<String,Integer> CORE_BUILTINS=Map.ofEntries(
-        Map.entry("number",1),Map.entry("boolean",1),Map.entry("type",1),Map.entry("is",2),Map.entry("assert",1),
-        Map.entry("math.floor",1),Map.entry("math.ceil",1),Map.entry("math.round",1),Map.entry("math.gcd",2),Map.entry("math.lcm",2),Map.entry("math.sum",1),Map.entry("math.sqrt",1));
-    static final Set<String> CAP_BUILTINS=Set.of("Memory.allocate","Memory.sizeOf","Memory.pageSize","device.get","hardware.register","Timer.wait","Timer.waitDevice","Timer.arm","Timer.interrupts","CPU.level","CPU.id","CPU.start","IRQ.wait","IRQ.signal","Pages.allocate","Pages.free","Pages.map","Pages.unmap","CPU.create","CPU.resume","CPU.release","CPU.resumeA","CPU.resumeB","CPU.yield","CPU.value","CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB","Shared.load","Shared.store","Shared.fetchAdd","Shared.fence");
     static boolean capability(Ty t){return t==Ty.MEMORY||t==Ty.UART||t==Ty.REGISTER;}
     record Fix(int index,String label,int bits){}
     record Function(Node node,List<Node> params,Klass owner,boolean constructor){}
@@ -932,13 +923,13 @@ final class RuntimeArm64 {
         }
     }
     Ty ioCallType(String name,List<Ty> args,Node n){
-        if(args.size()!=IO_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+        if(args.size()!=LibSignatures.IO_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
         if(name.equals("io.read")){checkKnown(args.get(0),Ty.INT,n);return Ty.ARRAY;}
         if(name.equals("io.write")){Ty t=args.get(0);if(t!=Ty.UNKNOWN&&t!=Ty.STRING&&t!=Ty.ARRAY)throw error(n,"io.write requires string or numeric byte array");return Ty.VOID;}
         return Ty.STRING;
     }
     Ty ioCall(Node n,String name){
-        int count=n.children().size()-1;if(count!=IO_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+        int count=n.children().size()-1;if(count!=LibSignatures.IO_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
         List<Ty> args=new ArrayList<>();if(count==1){Ty t=expr(n.children().get(1));requireValue(t,n);args.add(t);}
         Ty ret=ioCallType(name,args,n);
         switch(name){
@@ -949,7 +940,7 @@ final class RuntimeArm64 {
         }return ret;
     }
     Ty textCallType(String name,List<Ty> args,Node n){
-        if(args.size()!=TEXT_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+        if(args.size()!=LibSignatures.TEXT_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
         switch(name){
             case "string.decode"->checkKnown(args.get(0),Ty.ARRAY,n);
             case "string.join"->{checkKnown(args.get(0),arrayOf(Ty.STRING,n),n);checkKnown(args.get(1),Ty.STRING,n);}
@@ -958,7 +949,7 @@ final class RuntimeArm64 {
         return name.equals("string.split")?arrayOf(Ty.STRING,n):name.equals("string.encode")?Ty.ARRAY:Ty.STRING;
     }
     Ty textCall(Node n,String name){
-        int count=n.children().size()-1;if(count!=TEXT_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+        int count=n.children().size()-1;if(count!=LibSignatures.TEXT_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
         List<Ty> args=new ArrayList<>();for(int i=1;i<=count;i++){Ty t=expr(n.children().get(i));requireValue(t,n);args.add(t);push(0);}
         Ty result=textCallType(name,args,n);for(int i=count-1;i>=0;i--)pop(i);
         if(name.equals("string.upper")||name.equals("string.lower")){needsCaseTables=true;imm(1,name.equals("string.upper")?0:1);call("string_case");}
@@ -966,7 +957,7 @@ final class RuntimeArm64 {
         return result;
     }
     Ty arrayCallType(String name,List<Ty> args,Node n){
-        if(args.size()!=ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+        if(args.size()!=LibSignatures.ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
         Ty t=args.get(0);
         if(t==Ty.UNKNOWN)return Ty.UNKNOWN;
         if(t.element==null)throw error(n,"expected ARRAY, found "+t);
@@ -982,7 +973,7 @@ final class RuntimeArm64 {
         return name.equals("array.contains")?Ty.BOOL:name.equals("array.indexOf")?Ty.INT:t;
     }
     Ty arrayCall(Node n,String name){
-        int count=n.children().size()-1;if(count!=ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+        int count=n.children().size()-1;if(count!=LibSignatures.ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
         List<Ty> args=new ArrayList<>();for(int i=1;i<=count;i++){Ty t=expr(n.children().get(i));requireValue(t,n);args.add(t);if((name.equals("array.slice")&&i>=2)||(i==2&&Set.of("array.remove","array.insert").contains(name))){require(t,Ty.INT,n);call("num_index");}push(0);}
         Ty ret;
         if(callbackBuiltin(name)){
@@ -1008,7 +999,7 @@ final class RuntimeArm64 {
         }return ret;
     }
     Ty coreType(String name,List<Ty> args,Node n){
-        if(args.size()!=CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+        if(args.size()!=LibSignatures.CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
         for(Ty t:args)if(t==Ty.VOID)throw error(n,"void argument to "+name);
         Ty t=args.get(0);
         switch(name){
@@ -1017,7 +1008,6 @@ final class RuntimeArm64 {
             case "assert":checkKnown(t,Ty.BOOL,n);return Ty.VOID;
             case "boolean":if(t!=Ty.UNKNOWN&&t!=Ty.INT&&t!=Ty.BOOL&&t!=Ty.STRING)throw error(n,"boolean requires number, boolean or string");return Ty.BOOL;
             case "number":if(t!=Ty.UNKNOWN&&t!=Ty.INT&&t!=Ty.BOOL&&t!=Ty.STRING)throw error(n,"number requires number, boolean or string");return Ty.INT;
-            case "math.sum":checkKnown(t,Ty.ARRAY,n);return Ty.INT;
             default:for(Ty x:args)checkKnown(x,Ty.INT,n);return Ty.INT;
         }
     }
@@ -1027,7 +1017,7 @@ final class RuntimeArm64 {
         stringLiteral(name,n);
     }
     Ty coreCall(Node n,String name){
-        if(n.children().size()-1!=CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+        if(n.children().size()-1!=LibSignatures.CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
         List<Ty> args=new ArrayList<>();
         for(int i=1;i<n.children().size();i++){Ty t=expr(n.children().get(i));requireValue(t,n);args.add(t);push(0);}
         Ty result=coreType(name,args,n);for(int i=args.size()-1;i>=0;i--)pop(i);
@@ -1039,8 +1029,6 @@ final class RuntimeArm64 {
             case "boolean"->{if(t==Ty.INT){mov(1,0);imm(0,1);call("num_compare");zeroCmp(0);cset(0,NE);}else if(t==Ty.STRING){ld(0,0,0);zeroCmp(0);cset(0,NE);}}
             case "number"->{if(t==Ty.BOOL)call("num_encode");else if(t==Ty.STRING)call("number_parse");}
             case "math.floor","math.ceil","math.round"->{imm(1,name.equals("math.floor")?0:name.equals("math.ceil")?1:2);call("math_round");}
-            case "math.gcd","math.lcm"->{imm(2,name.equals("math.lcm")?1:0);call("math_gcd");}
-            case "math.sum"->call("math_sum");
             case "math.sqrt"->call("math_sqrt");
         }return result;
     }
@@ -1147,10 +1135,10 @@ final class RuntimeArm64 {
             for(int i=count-1;i>0;i--){pop(9);st(9,0,i*8);}
             return result;
         }
-        if(IO_BUILTINS.containsKey(name))return ioCall(n,name);
-        if(TEXT_BUILTINS.containsKey(name))return textCall(n,name);
-        if(ARRAY_BUILTINS.containsKey(name))return arrayCall(n,name);
-        if(CORE_BUILTINS.containsKey(name))return coreCall(n,name);
+        if(LibSignatures.IO_BUILTINS.containsKey(name))return ioCall(n,name);
+        if(LibSignatures.TEXT_BUILTINS.containsKey(name))return textCall(n,name);
+        if(LibSignatures.ARRAY_BUILTINS.containsKey(name))return arrayCall(n,name);
+        if(LibSignatures.CORE_BUILTINS.containsKey(name))return coreCall(n,name);
         if(name.startsWith("native.")){
             nativeArity(name,count,n);
             boolean signed=nativeObject.exports.get(name).signed();
@@ -1160,9 +1148,9 @@ final class RuntimeArm64 {
             int cleanup=prepareCall(count);call(name);finishCall(cleanup);
             call(signed?"num_encode":"cap_uencode");return Ty.INT;
         }
-        if(CAP_BUILTINS.contains(name))return capCall(n,name);
-        if(STRING_BUILTINS.containsKey(name)){
-            if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+        if(LibSignatures.CAP_BUILTINS.contains(name))return capCall(n,name);
+        if(LibSignatures.STRING_BUILTINS.containsKey(name)){
+            if(count!=LibSignatures.STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
             if(name.equals("string")){Ty t=expr(n.children().get(1));toStringValue(t,n);return Ty.STRING;}
             if(name.equals("string.fromCodePoint")){require(expr(n.children().get(1)),Ty.INT,n);call("num_cp");call("string_from_cp");return Ty.STRING;}
             require(expr(n.children().get(1)),Ty.STRING,n);
@@ -1177,8 +1165,8 @@ final class RuntimeArm64 {
             push(0);require(expr(n.children().get(3)),Ty.INT,n);call("num_index");mov(2,0);pop(1);pop(0);call("string_slice");return Ty.STRING;
         }
         if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and value");require(expr(n.children().get(1)),Ty.INT,n);call("num_index");push(0);Ty t=expr(n.children().get(2));requireValue(t,n);mov(1,0);pop(0);call("array_fill");return arrayOf(t,n);}
-        if(MAP_BUILTINS.containsKey(name)){
-            if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
+        if(LibSignatures.MAP_BUILTINS.containsKey(name)){
+            if(count!=LibSignatures.MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
             List<Ty> args=new ArrayList<>();for(int i=1;i<n.children().size();i++){Ty t=expr(n.children().get(i));requireValue(t,n);args.add(t);push(0);}
             Ty result=mapCallType(name,args,n);for(int i=count-1;i>=0;i--)pop(i);
             switch(name){
@@ -1202,6 +1190,7 @@ final class RuntimeArm64 {
         if(units.size()>=4096||signatureCounts.merge(key,1,Integer::sum)>512)
             throw error(site,"specialization budget exceeded (512 per overload, 4096 total)");
         Function f=functions.get(key);if(f==null)throw error(site,"unresolved runtime function: "+key);
+        if ("<math>".equals(f.node.at().source()) && key.endsWith("math.sum/1")) checkKnown(args.getFirst(),Ty.ARRAY,site);
         Unit u=new Unit(f,args,fresh("fn"),f.node.children().get(f.node.children().size()-1));
         units.put(sig,u);schedule(u);return u;
     }
@@ -1301,22 +1290,22 @@ final class RuntimeArm64 {
             List<Ty> args=new ArrayList<>();
             for(int i=1;i<n.children().size();i++)args.add(expression(n.children().get(i)));
             if(name.equals("bind"))return bindType(args,n);
-            if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return name.equals("string.contains")?Ty.BOOL:Set.of("string.length","string.codePointAt","string.indexOf").contains(name)?Ty.INT:Ty.STRING;}
+            if(LibSignatures.STRING_BUILTINS.containsKey(name)){if(count!=LibSignatures.STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return name.equals("string.contains")?Ty.BOOL:Set.of("string.length","string.codePointAt","string.indexOf").contains(name)?Ty.INT:Ty.STRING;}
             if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and value");return arrayOf(args.get(1),n);}
-            if(MAP_BUILTINS.containsKey(name)){if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return mapCallType(name,args,n);}
-            if(IO_BUILTINS.containsKey(name))return ioCallType(name,args,n);
-            if(TEXT_BUILTINS.containsKey(name))return textCallType(name,args,n);
-            if(ARRAY_BUILTINS.containsKey(name)){
+            if(LibSignatures.MAP_BUILTINS.containsKey(name)){if(count!=LibSignatures.MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);return mapCallType(name,args,n);}
+            if(LibSignatures.IO_BUILTINS.containsKey(name))return ioCallType(name,args,n);
+            if(LibSignatures.TEXT_BUILTINS.containsKey(name))return textCallType(name,args,n);
+            if(LibSignatures.ARRAY_BUILTINS.containsKey(name)){
                 if(callbackBuiltin(name)){if(count!=2)throw error(n,"wrong argument count for "+name);Ty source=args.get(0),fn=args.get(1);if(source==Ty.UNKNOWN||fn==Ty.UNKNOWN)return Ty.UNKNOWN;if(source.element==null)throw error(n,"expected ARRAY for "+name);return callbackResult(name,source,inferCall(fn,List.of(source.element),n),n);}
                 return arrayCallType(name,args,n);
             }
-            if(CORE_BUILTINS.containsKey(name))return coreType(name,args,n);
+            if(LibSignatures.CORE_BUILTINS.containsKey(name))return coreType(name,args,n);
             if(name.startsWith("native.")){
                 nativeArity(name,count,n);
                 for(Ty t:args)checkKnown(t,Ty.INT,n);
                 return Ty.INT;
             }
-            if(CAP_BUILTINS.contains(name))return capCallType(n,name,args);
+            if(LibSignatures.CAP_BUILTINS.contains(name))return capCallType(n,name,args);
             String key=name+"/"+count;
             if(!functions.containsKey(key))throw error(n,"unresolved runtime function: "+key);
             if(args.contains(Ty.VOID))throw error(n,"void result cannot be a function argument");
@@ -1353,14 +1342,14 @@ final class RuntimeArm64 {
             else if(name.equals("bind")){if(count<2)throw error(n,"bind needs captures");}
             else if(name.equals("hardware.halt")){if(count!=0)throw error(n,"halt takes no arguments");}
             else if(name.equals("array.fill")){if(count!=2)throw error(n,"array.fill requires length and integer value");}
-            else if(STRING_BUILTINS.containsKey(name)){if(count!=STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
-            else if(MAP_BUILTINS.containsKey(name)){if(count!=MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
-            else if(IO_BUILTINS.containsKey(name)){if(count!=IO_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
-            else if(TEXT_BUILTINS.containsKey(name)){if(count!=TEXT_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
-            else if(ARRAY_BUILTINS.containsKey(name)){if(count!=ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
-            else if(CORE_BUILTINS.containsKey(name)){if(count!=CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
+            else if(LibSignatures.STRING_BUILTINS.containsKey(name)){if(count!=LibSignatures.STRING_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
+            else if(LibSignatures.MAP_BUILTINS.containsKey(name)){if(count!=LibSignatures.MAP_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
+            else if(LibSignatures.IO_BUILTINS.containsKey(name)){if(count!=LibSignatures.IO_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
+            else if(LibSignatures.TEXT_BUILTINS.containsKey(name)){if(count!=LibSignatures.TEXT_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
+            else if(LibSignatures.ARRAY_BUILTINS.containsKey(name)){if(count!=LibSignatures.ARRAY_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
+            else if(LibSignatures.CORE_BUILTINS.containsKey(name)){if(count!=LibSignatures.CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);}
             else if(name.startsWith("native."))nativeArity(name,count,n);
-            else if(CAP_BUILTINS.contains(name)){
+            else if(LibSignatures.CAP_BUILTINS.contains(name)){
                 List<Ty> known=new ArrayList<>();
                 for(int i=1;i<=count;i++)known.add(switch(n.children().get(i).tag()){
                     case "number"->Ty.INT;case "boolean"->Ty.BOOL;case "string"->Ty.STRING;
