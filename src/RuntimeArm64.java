@@ -868,7 +868,7 @@ final class RuntimeArm64 {
         push(0);Ty r=expr(rhs);pop(1);return bop(op,l,r,n);
     }
     Ty bop(String op,Ty l,Ty r,Node n){
-        if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);if(l.klass!=null&&r.klass!=null&&subtype(r.klass,l.klass)){cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}if(l==Ty.NULL&&r.klass!=null){cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}if((l.functionKey==null||r.functionKey==null)&&(l.klass==null||r.klass==null||!assignable(l,r)))require(r,l,n);if(l==Ty.INT){call("num_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}if(l.element!=null||l.mapValue!=null||l==Ty.STRING){call(equalLabel(l));if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
+        if(op.equals("==")||op.equals("!=")){requireValue(l,n);requireValue(r,n);if(l.klass!=null&&r.klass!=null&&(subtype(r.klass,l.klass)||subtype(l.klass,r.klass))){cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}if(l==Ty.NULL&&r.klass!=null){cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}if((l.functionKey==null||r.functionKey==null)&&(l.klass==null||r.klass==null||!assignable(l,r)))require(r,l,n);if(l==Ty.INT){call("num_equal");if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}if(l.element!=null||l.mapValue!=null||l==Ty.STRING){call(equalLabel(l));if(op.equals("!=")){zeroCmp(0);cset(0,EQ);}return Ty.BOOL;}cmp(1,0);cset(0,op.equals("==")?EQ:NE);return Ty.BOOL;}
         if(op.equals("+")&&(l==Ty.STRING||r==Ty.STRING)){
             if(r!=Ty.STRING){push(1);toStringValue(r,n);pop(1);}
             if(l!=Ty.STRING){push(0);mov(0,1);toStringValue(l,n);mov(1,0);pop(0);}
