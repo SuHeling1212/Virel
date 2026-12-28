@@ -1156,7 +1156,12 @@ final class RuntimeArm64 {
         for(int i=1;i<n.children().size();i++){Ty t=expr(n.children().get(i));requireValue(t,n.children().get(i));args.add(t);push(0);}
         Unit u=units.get(new Signature(name+"/"+count,args));
         if(u==null||u.result==Ty.UNKNOWN)throw error(n,"unresolved specialization: "+name+args);
-        int cleanup=prepareCall(count);call(u.label);finishCall(cleanup);return u.result;
+        int cleanup=prepareCall(count);call(u.label);finishCall(cleanup);
+        // A direct callee can use any cache register. Reload only initialized
+        // mirrors after argument effects, without disturbing the result in x0.
+        for(var entry:registers.entrySet())if(assigned.contains(entry.getKey()))
+            ld(entry.getValue(),29,slots.get(entry.getKey()));
+        return u.result;
     }
     void schedule(Unit u){if(queued.add(u))pending.addLast(u);}
     final Map<String,Integer> signatureCounts=new HashMap<>();
