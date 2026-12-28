@@ -16,6 +16,48 @@ final class LibHeap {
         rt.imm(4, 2);
         rt.st(4, 3, 0);
     }
+    // x4 is the rejected bump end. Only use the allocator scratch registers.
+    // Only the zero-initialized allocator takes this path.
+    static void reuseHead(RuntimeArm64 rt) {
+        String entry="reuse_zero";
+        rt.label(entry);
+        rt.sub(4, 4, 28);
+        rt.imm(3, rt.bitmapEnd);
+        rt.ld(3, 3, 0);
+        rt.zeroCmp(3);
+        rt.bc(RuntimeArm64.EQ, "alloc_slow");
+        rt.ld(5, 3, 0);
+        rt.cmp(5, 4);
+        rt.bc(RuntimeArm64.LO, "alloc_slow");
+        rt.sub(5, 5, 4);
+        rt.zeroCmp(5);
+        rt.bc(RuntimeArm64.EQ, entry+"_exact");
+        // Any nonzero tail must hold a header plus the next free link.
+        rt.subi(5, 5, 24);
+        rt.zeroCmp(5);
+        rt.bc(RuntimeArm64.LT, "alloc_slow");
+        rt.addi(5, 5, 24);
+        rt.st(4, 3, 0);
+        rt.add(4, 3, 4);
+        rt.st(5, 4, 0);
+        rt.st(31, 4, 8);
+        rt.ld(5, 3, 16);
+        rt.st(5, 4, 16);
+        rt.branch(entry+"_publish");
+        rt.label(entry+"_exact");
+        rt.ld(4, 3, 16);
+        rt.label(entry+"_publish");
+        rt.imm(5, rt.bitmapEnd);
+        rt.st(4, 5, 0);
+        rt.imm(5, 1);
+        rt.st(5, 3, 8);
+        rt.st(0, 3, 16);
+        rt.addi(0, 3, 16);
+        rt.ld(4, 3, 0);
+        rt.add(4, 3, 4);
+        rt.addi(3, 0, 8);
+        rt.branch("alloc_fast_zero");
+    }
     static void heapRuntime(RuntimeArm64 rt) {
         // Uninitialized payload is legal only for full overwrites with no
         // intervening call, trap or safepoint. Slow allocations still clear slack.
@@ -47,7 +89,7 @@ final class LibHeap {
         rt.addi(4, 4, 24);
         rt.imm(5, rt.heapEnd);
         rt.cmp(4, 5);
-        rt.bc(RuntimeArm64.HI, "alloc_slow");
+        rt.bc(RuntimeArm64.HI, "reuse_zero");
         rt.sub(3, 4, 28);
         rt.st(3, 28, 0);
         rt.imm(3, 1);
@@ -64,6 +106,8 @@ final class LibHeap {
         rt.branch("alloc_fast_zero");
         rt.label("alloc_fast_done");
         rt.ret();
+
+        reuseHead(rt);
 
         // Slow path snapshots every caller register that can hold a live reference.
         // x3/x4 are scratch at this interface and may be overwritten by the stack guard.

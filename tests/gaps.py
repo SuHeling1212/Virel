@@ -23,3 +23,21 @@ for heap in (4096,8192,32768):
     for level in (0,3):
         assert guest('\n'.join(code),heap,32,level)==[expected]*32
 print('retained gaps and tails passed')
+
+# Freed payloads previously containing nonzero data must be cleared even if
+# a new region reuses the head directly, before any explicit write.
+for heap in (2048,4096,8192):
+    for level in (0,3):
+        src="""b=0
+while b<16 {
+    acc=0; i=0
+    while i<128 {
+        m=Memory.allocate(64)
+        acc=acc+m.read(0,8)+m.read(56,8)
+        m.write(0,8,12345); m.write(56,8,9876)
+        i++
+    }
+    io.println(acc); b++
+}"""
+        assert guest(src,heap,16,level)==[0]*16
+print('zero on reuse passed')
