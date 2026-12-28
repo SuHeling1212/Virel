@@ -222,6 +222,7 @@ final class RuntimeArm64 {
         call("install_handler");
         branch(body);
         // The unwinder resumes here with the thrown string in x0.
+        reloadHomes();
         bind(n.value(),Ty.STRING,n);
         statement(n.children().get(1));
         Set<String> caught=assigned;
@@ -243,7 +244,20 @@ final class RuntimeArm64 {
     String fresh(String p){return p+"_"+serial++;}
     void emit(int v){a.emit(v);} void imm(int d,long v){a.imm(d,v);}
     void label(String l){if(labels.putIfAbsent(l,a.code.size())!=null)throw new IllegalStateException("duplicate label "+l);}
-    void branch(String l){fix(l,26,0x14000000);} void call(String l){fix(l,26,0x94000000);} void bc(int c,String l){fix(l,19,0x54000000|c);}
+    void branch(String l){fix(l,26,0x14000000);} void call(String l){
+        fix(l,26,0x94000000);
+        if(!registers.isEmpty()&&!preservesHomes(l))reloadHomes();
+    }
+    boolean preservesHomes(String label){
+        return label.startsWith("num_")||label.equals("alloc_array")||label.equals("alloc_leaf_full")
+            ||label.equals("alloc_instance")||label.equals("alloc_closure")||label.equals("array_get")||label.equals("array_set")
+            ||label.equals("install_handler");
+    }
+    void reloadHomes(){
+        for(var e:registers.entrySet())if(assigned.contains(e.getKey()))
+            ld(e.getValue(),29,slots.get(e.getKey()));
+    }
+     void bc(int c,String l){fix(l,19,0x54000000|c);}
     void fix(String l,int bits,int base){fixes.add(new Fix(a.code.size(),l,bits));emit(base);}
     void resolve(){for(Fix f:fixes){Integer dst=labels.get(f.label);if(dst==null)throw new IllegalStateException("unresolved label "+f.label);int delta=dst-f.index, limit=1<<(f.bits-1);if(delta < -limit||delta>=limit)throw new IllegalStateException("branch out of range");a.code.set(f.index,a.code.get(f.index)|((delta&((1<<f.bits)-1))<<(f.bits==19?5:0)));}}
     void addi(int d,int n,int x){if(x<0||x>4095)throw new IllegalArgumentException("ADD immediate out of range");emit(0x91000000|(x<<10)|(n<<5)|d);} void subi(int d,int n,int x){if(x<0||x>4095)throw new IllegalArgumentException("SUB immediate out of range");emit(0xd1000000|(x<<10)|(n<<5)|d);}
@@ -824,6 +838,11 @@ final class RuntimeArm64 {
     // if RHS is a compact number or an initialized numeric slot. Preserve
     // source order: the left expression may mutate that slot.
     void loopTest(Node n,String exit){
+        if(optLevel>=2&&n.tag().equals("binary")&&n.value().equals("and")&&optStep()){
+            loopTest(n.children().getFirst(),exit);
+            loopTest(n.children().getLast(),exit);
+            return;
+        }
         int fail=switch(n.value()){
             case "<"->GE;case ">"->LE;case "<="->GT;case ">="->LT;
             case "=="->NE;case "!="->EQ;default->-1;
@@ -1174,10 +1193,6 @@ final class RuntimeArm64 {
         Unit u=units.get(new Signature(name+"/"+count,args));
         if(u==null||u.result==Ty.UNKNOWN)throw error(n,"unresolved specialization: "+name+args);
         int cleanup=prepareCall(count);call(u.label);finishCall(cleanup);
-        // A direct callee can use any cache register. Reload only initialized
-        // mirrors after argument effects, without disturbing the result in x0.
-        for(var entry:registers.entrySet())if(assigned.contains(entry.getKey()))
-            ld(entry.getValue(),29,slots.get(entry.getKey()));
         return u.result;
     }
     void schedule(Unit u){if(queued.add(u))pending.addLast(u);}
@@ -1454,11 +1469,11 @@ final class RuntimeArm64 {
         Function f=u.function;Node body=u.body;
         if(u.result!=Ty.VOID&&!returns(body))throw error(f.node,"function lacks explicit value return on all paths");
         String ret=fresh("ret");reset(ret);expectedReturn=u.result;currentClass=f.owner;label(u.label);prologue();
-        registers=optLevel>=2&&f.owner==null?new HotLocal(this).pick(body):Map.of();
-        for(int reg:registers.values())if(reg>=19){st(reg,29,frameBytes);frameBytes+=8;}
+        registers=optLevel>=2?new HotLocal(this).pick(body,f.params,u.args):Map.of();
+        for(int reg:new LinkedHashSet<>(registers.values()))if(reg>=19){st(reg,29,frameBytes);frameBytes+=8;}
         for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8){incoming.put(a.code.size(),i-8);ld(9,29,0);}st(i<8?i:9,29,slot(p.value(),p));initOwnership(p.value(),u.args.get(i));mirror(p.value(),i<8?i:9);}
         statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);
-        for(int reg:registers.values())if(reg>=19)ld(reg,29,(reg-19)*8);
+        for(int reg:new LinkedHashSet<>(registers.values()))if(reg>=19)ld(reg,29,(reg-19)*8);
         epilogue();registers=Map.of();
     }
 
