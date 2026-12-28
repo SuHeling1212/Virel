@@ -1,6 +1,42 @@
 import java.util.*;
 
 final class LibHeap {
+    private static void frameScanner(RuntimeArm64 rt){
+        rt.label("gc_frame");
+        rt.ld(21,19,0);
+        for(int id=0;id<rt.frames.size();id++){
+            rt.imm(3,id);
+            rt.cmp(21,3);
+            rt.bc(RuntimeArm64.EQ,"gc_frame_"+id);
+        }
+        rt.branch("trap");
+        for(int id=0;id<rt.frames.size();id++){
+            var frame=rt.frames.get(id);
+            if(!frame.clear().isEmpty()){
+                rt.label("frame_init_"+id);
+                rt.imm(16,id);
+                rt.st(16,29,0);
+                frame.clear().stream().forEach(i->rt.st(31,29,i*8));
+                rt.branch("frame_body_"+id);
+            }
+            rt.label("gc_frame_"+id);
+            frame.roots().stream().forEach(i->{
+                rt.ld(0,19,i*8);
+                rt.call("mark_pointer");
+            });
+            if(frame.entry()){
+                // Three globally cached device objects are outside the entry frame.
+                rt.imm(19,rt.STACK_TOP-32);
+                for(int i=0;i<3;i++){rt.ld(0,19,8*i);rt.call("mark_pointer");}
+                rt.branch("gc_work");
+            }
+            else{
+                rt.ld(22,19,frame.size());
+                rt.addi(19,19,frame.size()+16);
+                rt.branch("gc_roots_loop");
+            }
+        }
+    }
     // Dispatch on the dynamic class, including inherited fields. A number is
     // a possible edge (large integers and fractions live in the heap).
     // Booleans, padding and the two instance header words are never edges.
@@ -259,15 +295,26 @@ final class LibHeap {
         rt.label("gc_roots_start");
         rt.mov(24, 9); // exclusive end of the highest marked block
         rt.imm(25, rt.MARK_START);
-        rt.mov(19, 31);
+        // collect_heap pushed LR above the 256-byte allocation snapshot.
+        // x0 is a length, x3-x5 allocator scratch, x28-x30 heap end, FP, LR.
+        // Never trace the unused word at the end of the snapshot.
+        for(int reg=1;reg<28;reg++){
+            if(reg>=3&&reg<=5)continue;
+            rt.ld(0,31,16+8*reg);
+            rt.call("mark_pointer");
+        }
+        rt.addi(19,31,16+256);
         rt.imm(20, rt.STACK_TOP);
+        rt.mov(22,29);
         rt.label("gc_roots_loop");
+        rt.cmp(19,22);rt.bc(RuntimeArm64.EQ,"gc_frame");
         rt.cmp(19, 20);
         rt.bc(RuntimeArm64.HS, "gc_work");
         rt.ld(0, 19, 0);
         rt.call("mark_pointer");
         rt.addi(19, 19, 8);
         rt.branch("gc_roots_loop");
+        frameScanner(rt);
         rt.label("gc_work");
         rt.imm(3, rt.MARK_START);
         rt.cmp(25, 3);

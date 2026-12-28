@@ -75,3 +75,22 @@ io.println(number(p.right.n==7/11))
 """
 for level in (0,2,3):
     assert guest(src,4096,2,level)==[1,1]
+
+# Earlier frames each own a different object. Churn the heap in the
+# deepest frame, then read every saved field while unwinding.
+src="""class Box { value=0 }
+func nested(n) {
+    box=new Box()
+    box.value=n*n+1
+    if n==0 {
+        i=0
+        while i<400 { garbage=Memory.allocate(192); i++ }
+        return box.value
+    }
+    subtotal=nested(n-1)
+    return subtotal+box.value
+}
+io.println(nested(23))
+"""
+for level in (0,2,3):
+    assert guest(src,4096,1,level)==[sum(n*n+1 for n in range(24))]

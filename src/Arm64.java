@@ -14,6 +14,8 @@ final class Arm64 {
     final Map<String,Object> constants = new LinkedHashMap<>();
     boolean halted;
     void emit(int instruction){code.add(instruction);}
+    void saveFramePair(){emit(0xa9007bfd);} // STP X29,X30,[SP]
+    void restoreFramePair(){emit(0xa8c17bfd);} // LDP X29,X30,[SP],#16
     void imm(int rd,long value){emit(0xd2800000 | ((int)(value&0xffff)<<5) | rd);for(int i=1;i<4;i++){int part=(int)((value>>>(16*i))&0xffff);if(part!=0)emit(0xf2800000 | (i<<21) | (part<<5) | rd);}}
     void store32(int rd,int rn,int offset){if((offset&3)!=0||offset<0||offset>16380)throw new IllegalArgumentException("unaligned offset");emit(0xb9000000 | ((offset/4)<<10) | (rn<<5) | rd);}
     void load32(int rd,int rn,int offset){emit(0xb9400000 | ((offset/4)<<10) | (rn<<5) | rd);}

@@ -276,20 +276,43 @@ final class RuntimeArm64 {
     // a previous allocation snapshot. STP Xt,XZR,[SP] writes both together.
     void push(int r){subi(31,31,16);checkStack();emit(0xa9007fe0|r);} void pop(int r){ld(r,31,0);addi(31,31,16);}
     int framePatch,frameBytes;
+    record FrameMap(int size,BitSet roots,BitSet clear,boolean entry){}
+    final List<FrameMap> frames=new ArrayList<>();
+    int savedEnd;
+    void frameMap(int size){
+        BitSet roots=new BitSet(),clear=new BitSet();
+        for(int i=8;i<savedEnd;i+=8)roots.set(i/8);
+        for(var e:slots.entrySet()){
+            if(types.get(e.getKey())==Ty.BOOL)continue;
+            int i=e.getValue()/8;
+            roots.set(i);
+            if(!parameters.contains(e.getKey()))clear.set(i);
+        }
+        if(!clear.isEmpty()){
+            int id=frames.size();
+            int at=labels.get("frame_body_"+id)-2;
+            a.code.set(at,0x14000000);
+            fixes.add(new Fix(at,"frame_init_"+id,26));
+        }
+        frames.add(new FrameMap(size,roots,clear,frames.isEmpty()));
+    }
     final Map<String,Integer> uniqueSlots=new HashMap<>();
     final Map<Integer,Integer> incoming=new HashMap<>();
+    Set<String> parameters=Set.of();
     void prologue(){
-        frameBytes=0;incoming.clear();uniqueSlots.clear();
-        subi(31,31,16);checkStack();st(29,31,0);st(30,31,8);
+        frameBytes=savedEnd=8;incoming.clear();uniqueSlots.clear();
+        subi(31,31,16);checkStack();a.saveFramePair();
         framePatch=a.code.size();subi(31,31,0);checkStack();mov(29,31);
+        imm(16,frames.size());st(16,29,0);label("frame_body_"+frames.size());
     }
     int finishFrame(){
         int size=(frameBytes+15)&~15;
+        frameMap(size);
         a.code.set(framePatch,a.code.get(framePatch)|(size<<10));
         incoming.forEach((pos,arg)->a.code.set(pos,a.code.get(pos)|((size/8+2+arg)<<10)));
         return size;
     }
-    void epilogue(){mov(31,29);addi(31,31,finishFrame());ld(29,31,0);ld(30,31,8);addi(31,31,16);emit(0xd65f03c0);}
+    void epilogue(){addi(31,29,finishFrame());a.restoreFramePair();emit(0xd65f03c0);}
     Diagnostic error(Node n,String msg){return new Diagnostic(n.at(),msg);}
     boolean subtype(Klass child,Klass parent){for(Klass k=child;k!=null;k=k.base)if(k==parent)return true;return false;}
     boolean assignable(Ty got,Ty expected){return got==expected||(got.functionKey!=null&&expected.functionKey!=null&&!captures.containsKey(got)&&!captures.containsKey(expected)&&targets(expected).containsAll(targets(got)))||(got==Ty.NULL&&expected.klass!=null)||(got.klass!=null&&expected.klass!=null&&accessOf(got)==accessOf(expected)&&subtype(got.klass,expected.klass));}
@@ -1469,14 +1492,16 @@ final class RuntimeArm64 {
         Function f=u.function;Node body=u.body;
         if(u.result!=Ty.VOID&&!returns(body))throw error(f.node,"function lacks explicit value return on all paths");
         String ret=fresh("ret");reset(ret);expectedReturn=u.result;currentClass=f.owner;label(u.label);prologue();
+        parameters=new HashSet<>();for(Node p:f.params)parameters.add(p.value());
         registers=optLevel>=2?new HotLocal(this).pick(body,f.params,u.args):Map.of();
         for(int reg:new LinkedHashSet<>(registers.values()))if(reg>=19){st(reg,29,frameBytes);frameBytes+=8;}
+        savedEnd=frameBytes;
         for(int reg:new LinkedHashSet<>(registers.values()))if(Collections.frequency(registers.values(),reg)>1){
             sharedHomes.put(reg,frameBytes);frameBytes+=8;
         }
         for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8){incoming.put(a.code.size(),i-8);ld(9,29,0);}st(i<8?i:9,29,slot(p.value(),p));initOwnership(p.value(),u.args.get(i));mirror(p.value(),i<8?i:9);}
         statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);
-        for(int reg:new LinkedHashSet<>(registers.values()))if(reg>=19)ld(reg,29,(reg-19)*8);
+        for(int reg:new LinkedHashSet<>(registers.values()))if(reg>=19)ld(reg,29,(reg-18)*8);
         epilogue();registers=Map.of();sharedHomes.clear();
     }
 
