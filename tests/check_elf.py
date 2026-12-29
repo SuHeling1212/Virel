@@ -91,7 +91,9 @@ def trace(path):
             write(rd,arithmetic(read(rn,True),(w>>10)&0xfff,bool(w&0x40000000),False),True)
         elif w&0xffc00000==0xf1000000: # SUBS immediate / CMP
             write(rd,arithmetic(read(rn,True),(w>>10)&0xfff,True,True))
-        elif w&0xffe0fc00 in (0x8b000000,0xab000000,0xeb000000,0xcb000000): # ADDS/SUBS/SUB reg
+        elif w&0xffe00000==0x8b000000: # ADD Xd, Xn, Xm, LSL #imm6
+            write(rd,read(rn)+(read(rm)<<((w>>10)&63)))
+        elif w&0xffe0fc00 in (0xab000000,0xeb000000,0xcb000000): # ADDS/SUBS/SUB reg
             write(rd,arithmetic(read(rn),read(rm),bool(w&0x40000000),bool(w&0x20000000)))
         elif w&0xfffffc1f==0xf240001f: nzcv[:]=[False,(read(rn)&1)==0,False,False] # TST Xn,#1
         elif w&0xffe0fc00==0x8a000000: write(rd,read(rn)&read(rm)) # AND X
