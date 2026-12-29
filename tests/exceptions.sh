@@ -12,7 +12,7 @@ check() {
     VIREL_TRACE_STEPS=4000000 python3 tests/check_elf.py "$tmp/e" "$2"
 }
 for level in 0 3; do
-    compile examples/exceptions/kernel.vir
+    compile tests/fixtures/exceptions/kernel.vir
     python3 tests/check_elf.py "$tmp/e" 'ok\ncaught 故障\ninner!\ndone\n100'
     check 'func f() { try { return 3 } catch x { return 4 } }; io.println(f()); throw "unhandled"' '3\nVirel uncaught: unhandled'
     check 'try { x=[1]; io.println(x[1]) } catch e { io.println("unsafe") }' 'Virel trap: collection bounds or heap capacity violation'

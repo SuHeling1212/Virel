@@ -6,7 +6,7 @@ trap 'rm -rf "$tmp"' EXIT
 compile() {
     ./virelc --target arm64-virt-runtime "$1" -o "$tmp/test" --heap-bytes 4096 --opt-level 3
 }
-compile examples/nullable/kernel.vir
+compile tests/fixtures/nullable/kernel.vir
 python3 tests/check_elf.py "$tmp/test" 'Node { next: null, value: 0 }\nfalse\nnull\ntrue\n12\nnull\n[null, Node { next: null, value: 12 }]\ntrue\nfalse\nfalse'
 for stmt in 'x.v=1' 'io.println(x.v)' 'x.f()' 'x.destroy()' 'x.v++'; do
     echo "class C { v=1; func f(){} }; x=null(C); $stmt" > "$tmp/t.vir"

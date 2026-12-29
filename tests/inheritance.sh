@@ -4,9 +4,9 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
-./virelc --target arm64-virt-runtime examples/inheritance/kernel.vir -o "$TMP/inheritance.elf"
+./virelc --target arm64-virt-runtime tests/fixtures/inheritance/kernel.vir -o "$TMP/inheritance.elf"
 python3 tests/check_elf.py "$TMP/inheritance.elf" "$(python3 tests/inheritance_expected.py)"
-./virelc --target arm64-virt-runtime examples/inheritance/kernel.vir -o "$TMP/again.elf"
+./virelc --target arm64-virt-runtime tests/fixtures/inheritance/kernel.vir -o "$TMP/again.elf"
 cmp "$TMP/inheritance.elf" "$TMP/again.elf"
 printf '%s\n' 'class A { func f() {} }; class B extends A {}; a=new A(); b=new B(); a=b; b.destroy(); a.f()' > "$TMP/stale.vir"
 ./virelc --target arm64-virt-runtime "$TMP/stale.vir" -o "$TMP/stale.elf"

@@ -6,7 +6,7 @@ trap 'rm -rf "$tmp"' EXIT
 compile() {
     ./virelc --target arm64-virt-runtime "$1" -o "$tmp/f" --heap-bytes 4096
 }
-compile examples/closures/kernel.vir
+compile tests/fixtures/closures/kernel.vir
 python3 tests/check_elf.py "$tmp/f" '42\n[21, 22, 23]\n[func up, func down]\n6\n4\n8\n[5, 9]\n2\n0'
 check() {
     echo "$1" > "$tmp/test.vir"

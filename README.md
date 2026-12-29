@@ -14,9 +14,9 @@ Requires Java 21 with `jdk.compiler`. No Maven/Gradle or third-party jars.
 
 ```sh
 ./virelc --self-test
-./virelc --tokens examples/language.vir
-./virelc --ast examples/language.vir
-./virelc --parse examples/language.vir
+./virelc --tokens tests/fixtures/runtime-kernel.vir
+./virelc --ast tests/fixtures/runtime-kernel.vir
+./virelc --parse tests/fixtures/runtime-kernel.vir
 ```
 
 `--parse` validates syntax only, not types or program safety.
@@ -25,7 +25,7 @@ Requires Java 21 with `jdk.compiler`. No Maven/Gradle or third-party jars.
 
 ```sh
 mkdir -p build
-./virelc --target arm64-virt examples/hello-kernel.vir -o build/kernel.elf
+./virelc --target arm64-virt tests/fixtures/hello-kernel.vir -o build/kernel.elf
 readelf -h -l build/kernel.elf
 python3 tests/check_elf.py build/kernel.elf 'Hello from Virel!'
 # Run on a machine with QEMU installed:
@@ -37,7 +37,7 @@ A deliberately small, dependency-free direct AArch64 encoder emits an ELF64 exec
 ## P2b: checked native runtime subset
 
 ```sh
-./virelc --target arm64-virt-runtime examples/runtime-kernel.vir -o build/runtime.elf
+./virelc --target arm64-virt-runtime tests/fixtures/runtime-kernel.vir -o build/runtime.elf
 ./tests/runtime.sh
 ```
 
@@ -51,7 +51,7 @@ Local genuine boot validation passed with isolated QEMU 10.0.13 on the cloud exe
 ## P2c: static module linking
 
 ```sh
-./virelc --target arm64-virt-runtime examples/modules/kernel.vir -o build/modules.elf
+./virelc --target arm64-virt-runtime tests/fixtures/modules/kernel.vir -o build/modules.elf
 ./tests/modules.sh
 ```
 
@@ -61,7 +61,7 @@ Local `import` exposes the referenced file's public functions/constants without 
 ## P3a: checked integer arrays
 
 ```sh
-./virelc --target arm64-virt-runtime examples/array-kernel.vir -o build/array.elf
+./virelc --target arm64-virt-runtime tests/fixtures/array-kernel.vir -o build/array.elf
 ./tests/arrays.sh
 ```
 
@@ -71,7 +71,7 @@ Native homogeneous integer arrays support literal construction, `array.fill(leng
 ## P3b: inferred native function specializations
 
 ```sh
-./virelc --target arm64-virt-runtime examples/generics/kernel.vir -o build/generics.elf
+./virelc --target arm64-virt-runtime tests/fixtures/generics/kernel.vir -o build/generics.elf
 ./tests/generics.sh
 ```
 
@@ -83,7 +83,7 @@ The compiler has deterministic work budgets of 512 concrete signatures per overl
 ## P3c: native Unicode strings
 
 ```sh
-./virelc --target arm64-virt-runtime examples/string-kernel.vir -o build/strings.elf
+./virelc --target arm64-virt-runtime tests/fixtures/string-kernel.vir -o build/strings.elf
 ./tests/strings.sh
 ```
 
@@ -93,7 +93,7 @@ Immutable strings are first-class values in locals, function specialization and 
 ## P3d: native reference objects
 
 ```sh
-./virelc --target arm64-virt-runtime examples/objects/kernel.vir -o build/objects.elf
+./virelc --target arm64-virt-runtime tests/fixtures/objects/kernel.vir -o build/objects.elf
 ./tests/objects.sh
 ```
 
@@ -109,7 +109,7 @@ The launcher builds the compiler on demand using Java 21. The cache key covers s
 ## P3e: single inheritance and runtime method dispatch
 
 ```sh
-./virelc --target arm64-virt-runtime examples/inheritance/kernel.vir -o build/inheritance.elf
+./virelc --target arm64-virt-runtime tests/fixtures/inheritance/kernel.vir -o build/inheritance.elf
 ./tests/inheritance.sh
 ```
 
@@ -122,7 +122,7 @@ The initial dispatch implementation is closed-world: all declared descendants re
 ## P3f: automatic heap reclamation
 
 ```sh
-./virelc --target arm64-virt-runtime examples/gc/kernel.vir -o build/gc.elf --heap-bytes 4096
+./virelc --target arm64-virt-runtime tests/fixtures/gc/kernel.vir -o build/gc.elf --heap-bytes 4096
 ./tests/gc.sh
 ```
 
@@ -133,7 +133,7 @@ The default allocation region is 16 MiB including block metadata. For small-heap
 ## P3g: generalized typed arrays
 
 ```sh
-./virelc --target arm64-virt-runtime examples/typed-arrays/kernel.vir -o build/typed-arrays.elf
+./virelc --target arm64-virt-runtime tests/fixtures/typed-arrays/kernel.vir -o build/typed-arrays.elf
 ./tests/typed_arrays.sh
 ```
 
@@ -144,7 +144,7 @@ Index assignments to local variables and object fields now support arbitrary nes
 ## P3h: native value maps
 
 ```sh
-./virelc --target arm64-virt-runtime examples/maps/kernel.vir -o build/maps.elf --heap-bytes 4096
+./virelc --target arm64-virt-runtime tests/fixtures/maps/kernel.vir -o build/maps.elf --heap-bytes 4096
 ./tests/maps.sh
 ```
 
@@ -161,7 +161,7 @@ The runtime's source-level integer type now uses a tagged signed 63-bit immediat
 ## P3i2: native multi-limb integer arithmetic
 
 ```sh
-./virelc --target arm64-virt-runtime examples/numbers/wide.vir -o build/wide.elf
+./virelc --target arm64-virt-runtime tests/fixtures/numbers/wide.vir -o build/wide.elf
 ./tests/wide.sh
 ```
 
@@ -172,7 +172,7 @@ The independent Python integer oracle checks 23 seeded boundary and random opera
 ## P3i3: native arbitrary integer division and power
 
 ```sh
-./virelc --target arm64-virt-runtime examples/numbers/division.vir -o build/division.elf
+./virelc --target arm64-virt-runtime tests/fixtures/numbers/division.vir -o build/division.elf
 ./tests/division.sh
 ```
 
@@ -181,7 +181,7 @@ Division and remainder now use compact integer fast paths or private multi-limb 
 ## P3i4: canonical exact rational numbers
 
 ```sh
-./virelc --target arm64-virt-runtime examples/numbers/rational.vir -o build/rational.elf
+./virelc --target arm64-virt-runtime tests/fixtures/numbers/rational.vir -o build/rational.elf
 ./tests/rational.sh
 ```
 
@@ -192,7 +192,7 @@ The native implementation stores rational numerator and denominator as hidden ta
 ## P3i5: arbitrary precision integer bit operations
 
 ```sh
-./virelc --target arm64-virt-runtime examples/numbers/bitwise.vir -o build/bitwise.elf
+./virelc --target arm64-virt-runtime tests/fixtures/numbers/bitwise.vir -o build/bitwise.elf
 ./tests/bitwise.sh
 ```
 
@@ -201,7 +201,7 @@ The integer portion of the unified number type now implements `& | ^ ~ << >>` bo
 ## P3j: bounded memory region capabilities
 
 ```sh
-./virelc --target arm64-virt-runtime examples/memory/kernel.vir -o build/memory.elf --heap-bytes 4096
+./virelc --target arm64-virt-runtime tests/fixtures/memory/kernel.vir -o build/memory.elf --heap-bytes 4096
 ./tests/memory.sh
 ```
 
@@ -212,7 +212,7 @@ This is a source-level memory capability within the bounded single-core bare-met
 ## P3k: restricted ARM64 hardware objects
 
 ```sh
-./virelc --target arm64-virt-runtime examples/hardware/kernel.vir -o build/hardware.elf --allow-hardware uart0,counter --heap-bytes 4096
+./virelc --target arm64-virt-runtime tests/fixtures/hardware/kernel.vir -o build/hardware.elf --allow-hardware uart0,counter --heap-bytes 4096
 ./tests/hardware.sh
 ```
 
@@ -223,7 +223,7 @@ This board-specific, single-core model is a starting point for drivers. It does 
 ## P4a: budgeted expression-tree rules and constant DAG
 
 ```sh
-./virelc --target arm64-virt-runtime examples/optimization/kernel.vir -o build/opt.elf --opt-level 2 --opt-budget 100000
+./virelc --target arm64-virt-runtime tests/fixtures/optimization/kernel.vir -o build/opt.elf --opt-level 2 --opt-budget 100000
 ./tests/optimization.sh
 ```
 
@@ -234,7 +234,7 @@ This pass does not yet perform general taint/impact analysis, alias-based common
 ## P4b: inspectable impact/dependency graph
 
 ```sh
-./virelc --target arm64-virt-runtime examples/impact/kernel.vir -o build/impact.elf --allow-hardware counter --impact-report build/impact.tsv --impact-budget 100000
+./virelc --target arm64-virt-runtime tests/fixtures/impact/kernel.vir -o build/impact.elf --allow-hardware counter --impact-report build/impact.tsv --impact-budget 100000
 ./tests/impact.sh
 ```
 
@@ -245,7 +245,7 @@ The report is flow-insensitive and context-insensitive. It does not prove that u
 ## P3l: exact core and math builtins
 
 ```sh
-./virelc --target arm64-virt-runtime examples/core/kernel.vir -o build/core.elf --heap-bytes 16384
+./virelc --target arm64-virt-runtime tests/fixtures/core/kernel.vir -o build/core.elf --heap-bytes 16384
 ./tests/core.sh
 ```
 
@@ -258,7 +258,7 @@ Existing explicitly linked `math.*` declarations keep their names and overloads;
 ## P3m: typed array standard library
 
 ```sh
-./virelc --target arm64-virt-runtime examples/array-library/kernel.vir -o build/array-library.elf --heap-bytes 16384
+./virelc --target arm64-virt-runtime tests/fixtures/array-library/kernel.vir -o build/array-library.elf --heap-bytes 16384
 ./tests/array_library.sh
 ```
 
@@ -267,7 +267,7 @@ The native array library now supports append, insert (index 0..length), remove (
 ## P3n: Unicode text and UTF-8 standard library
 
 ```sh
-./virelc --target arm64-virt-runtime examples/text-library/kernel.vir -o build/text-library.elf --heap-bytes 16384
+./virelc --target arm64-virt-runtime tests/fixtures/text-library/kernel.vir -o build/text-library.elf --heap-bytes 16384
 ./tests/text_library.sh
 ```
 
@@ -278,7 +278,7 @@ Native string split/join/replace use literal scalar-sequence delimiters and reta
 ## P5a: hardware MMU-protected ARM64 boot address space
 
 ```sh
-./virelc --target arm64-virt-runtime examples/mmu/kernel.vir -o build/mmu.elf --mmu on --heap-bytes 32768
+./virelc --target arm64-virt-runtime tests/fixtures/mmu/kernel.vir -o build/mmu.elf --mmu on --heap-bytes 32768
 VIREL_QEMU_MMU=on ./tests/qemu.sh
 ```
 
@@ -289,7 +289,7 @@ This is an optional board-specific privileged boot configuration, not a general 
 ## P3o: named function values and higher-order arrays
 
 ```sh
-./virelc --target arm64-virt-runtime examples/functions/kernel.vir -o build/functions.elf --heap-bytes 16384
+./virelc --target arm64-virt-runtime tests/fixtures/functions/kernel.vir -o build/functions.elf --heap-bytes 16384
 ./tests/function_values.sh
 ```
 
@@ -302,7 +302,7 @@ Current function-value types carry one statically known declaration; bindings an
 ## P3p: native console input and byte output
 
 ```sh
-./virelc --target arm64-virt-runtime examples/console/kernel.vir -o build/console.elf --allow-hardware uart0
+./virelc --target arm64-virt-runtime tests/fixtures/console/kernel.vir -o build/console.elf --allow-hardware uart0
 ./tests/console.sh
 ```
 
@@ -312,7 +312,7 @@ The ordinary console uses the board's PL011 without requiring a driver capabilit
 
 ## P5b UART polling
 
-Use `port.readable()` to sample the UART receive FIFO without consuming input. The boolean result is a snapshot. See `examples/console/poll.vir` for a single-reader example that distinguishes a NUL byte from an empty queue. The sample spins while waiting. Kernels can perform other work between polls.
+Use `port.readable()` to sample the UART receive FIFO without consuming input. The boolean result is a snapshot. See `tests/fixtures/console/poll.vir` for a single-reader example that distinguishes a NUL byte from an empty queue. The sample spins while waiting. Kernels can perform other work between polls.
 
 ## Boot the Virel serial shell
 
@@ -320,28 +320,13 @@ With Java 21 and qemu-system-aarch64 on PATH, run from the repository root.
 
 ```sh
 mkdir -p build
-./virelc --target arm64-virt-runtime examples/boot/kernel.vir -o build/shell.elf --mmu on --allow-hardware uart0,counter
+./virelc --target arm64-virt-runtime tests/fixtures/boot/kernel.vir -o build/shell.elf --mmu on --allow-hardware uart0,counter
 qemu-system-aarch64 -machine virt,gic-version=3 -nodefaults -cpu cortex-a57 -smp 1 -m 128M -display none -monitor none -serial mon:stdio -no-reboot -kernel build/shell.elf
 ```
 
 Try `help`, `echo hello`, `uptime`, `page` and `halt`. The last command parks the CPU. Use Ctrl-A then X to exit the QEMU multiplexer. Uptime counts milliseconds from timer object creation. Page reports the configured page granule, not free RAM.
 
 The shell executes built-ins at EL1. It uses a blocking polled UART, printable ASCII, CR/LF/CRLF, backspace or DEL and Ctrl-U to clear a line. Input outside the accepted range or over 128 characters invalidates the whole command until Enter or Ctrl-U. Spaces at both ends are trimmed. There is no terminal escape parser, interrupt handler for input, application loader, scheduling, storage or user-mode isolation yet. The board uses a GICv3 configuration but this example does not program it.
-
-## Virel Edit
-
-Start the Java 21 host line editor with `./vireledit main.vir`. Type `help` to see commands. Try the following in a new file.
-
-```text
-append io.println("Hello")
-list
-save
-parse
-build
-quit
-```
-
-Use `open lib.vir`, `files` and `use 1` to navigate documents. Lines start at 1. Each document has independent undo and redo. Save each modified document before compiling. Build writes a new .vir.elf beside the source, adding a number on collision. Quit refuses dirty buffers unless forced with quit!. EOF does not save buffers. This host editor has no fullscreen mode or crash recovery yet.
 
 ## Incremental compiler session
 

@@ -6,7 +6,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 compile() {
     out=$1; shift
-    ./virelc --target arm64-virt-runtime examples/impact/kernel.vir -o "$out" --allow-hardware counter "$@"
+    ./virelc --target arm64-virt-runtime tests/fixtures/impact/kernel.vir -o "$out" --allow-hardware counter "$@"
 }
 compile "$TMP/plain.elf"
 compile "$TMP/graph.elf" --impact-report "$TMP/graph.tsv"

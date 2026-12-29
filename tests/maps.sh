@@ -8,7 +8,7 @@ check() {
     ./virelc --target arm64-virt-runtime "$1" -o "$TMP/kernel.elf" --heap-bytes 4096
     python3 tests/check_elf.py "$TMP/kernel.elf" "$2"
 }
-check examples/maps/kernel.vir "$(python3 tests/map_expected.py)"
+check tests/fixtures/maps/kernel.vir "$(python3 tests/map_expected.py)"
 cat > "$TMP/nested.vir" <<'VIR'
 a=[{"x":{"a":"1"}}]
 b=a
@@ -33,7 +33,7 @@ while i<60 { create(i); i++ }
 io.println(x)
 VIR
 check "$TMP/cycle.vir" 'Linked { h: Holder { m: {"key": <cycle>} } }'
-check examples/maps/pressure.vir '{"x": 49, "a": 49, "b": 50, "c": 51, "d": 52}\ncdefghijklmnopqrstuvwxy'
+check tests/fixtures/maps/pressure.vir '{"x": 49, "a": 49, "b": 50, "c": 51, "d": 52}\ncdefghijklmnopqrstuvwxy'
 trapcase() {
     printf '%s\n' "$1" > "$TMP/trap.vir"
     check "$TMP/trap.vir" "$2"

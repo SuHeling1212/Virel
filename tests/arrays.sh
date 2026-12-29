@@ -4,7 +4,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
-./virelc --target arm64-virt-runtime examples/array-kernel.vir -o "$TMP/arrays.elf"
+./virelc --target arm64-virt-runtime tests/fixtures/array-kernel.vir -o "$TMP/arrays.elf"
 python3 tests/check_elf.py "$TMP/arrays.elf" '[1, 9, 3]\n[5, 2, 3]\n3\n9\ntrue\ntrue\n[-8, -8, -8]\n13\n[]\n13\n[100, 9, 3]\n22'
 checktrap() {
     printf '%s\n' "$1" > "$TMP/trap.vir"

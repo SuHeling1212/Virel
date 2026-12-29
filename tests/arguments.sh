@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-./virelc --target arm64-virt-runtime examples/arguments/kernel.vir -o "$tmp/out"
+./virelc --target arm64-virt-runtime tests/fixtures/arguments/kernel.vir -o "$tmp/out"
 python3 tests/check_elf.py "$tmp/out" '66\n55\n27'
 for n in 64 65; do
     python3 - "$n" >"$tmp/test.vir" <<'PY'

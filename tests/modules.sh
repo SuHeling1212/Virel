@@ -4,10 +4,10 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
-./virelc --target arm64-virt-runtime examples/modules/kernel.vir -o "$TMP/modules.elf"
+./virelc --target arm64-virt-runtime tests/fixtures/modules/kernel.vir -o "$TMP/modules.elf"
 python3 tests/check_elf.py "$TMP/modules.elf" 'console initialized\n3\n42\n7\n6'
 mkdir "$TMP/project"
-cp examples/modules/*.vir "$TMP/project/"
+cp tests/fixtures/modules/*.vir "$TMP/project/"
 ./virelc --target arm64-virt-runtime "$TMP/project/kernel.vir" -o "$TMP/copied.elf"
 cmp "$TMP/modules.elf" "$TMP/copied.elf"
 P="$TMP/project"

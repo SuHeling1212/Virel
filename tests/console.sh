@@ -8,8 +8,8 @@ check() {
     ./virelc --target arm64-virt-runtime "$1" -o "$TMP/kernel.elf" --heap-bytes 4096 --allow-hardware uart0
     VIREL_TRACE_INPUT_HEX="$2" VIREL_TRACE_STEPS=4000000 python3 tests/check_elf.py "$TMP/kernel.elf" "$3"
 }
-check examples/console/kernel.vir "$(python3 -c 'print("😀中文\r\nABC\nXYZ!".encode().hex())')" 'READY\n😀\n中文\nABC\n[88, 89, 90]\nraw:XYZ\n33'
-check examples/console/long-line.vir "$(python3 -c 'print(("中"+"x"*100+"文\r\n\n").encode().hex())')" 'READY\n102\n中\n文\ntrue'
+check tests/fixtures/console/kernel.vir "$(python3 -c 'print("😀中文\r\nABC\nXYZ!".encode().hex())')" 'READY\n😀\n中文\nABC\n[88, 89, 90]\nraw:XYZ\n33'
+check tests/fixtures/console/long-line.vir "$(python3 -c 'print(("中"+"x"*100+"文\r\n\n").encode().hex())')" 'READY\n102\n中\n文\ntrue'
 casecode() {
     printf '%s\n' "$1" > "$TMP/case.vir"
     check "$TMP/case.vir" "$2" "$3"
@@ -31,7 +31,7 @@ reject 'io.write(1)'
 reject 'io.write([true])'
 reject 'io.readLine(1)'
 reject 'd=hardware.register("CNTVCT_EL0"); d.receive()'
-check examples/console/poll.vir 00 'READY\ntrue\n0\nfalse'
+check tests/fixtures/console/poll.vir 00 'READY\ntrue\n0\nfalse'
 casecode 'd=device.get("uart0"); io.println(d.readable())' '' 'false'
 casecode 'd=device.get("uart0"); d.destroy(); d.readable()' '' 'Virel trap: destroyed object reference'
 reject 'd=device.get("uart0"); d.readable(1)'

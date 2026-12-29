@@ -8,8 +8,8 @@ check() {
     ./virelc --target arm64-virt-runtime "$1" -o "$TMP/kernel.elf" --heap-bytes "${3:-4096}"
     python3 tests/check_elf.py "$TMP/kernel.elf" "$2"
 }
-check examples/memory/kernel.vir "$(python3 tests/memory_expected.py)"
-check examples/memory/pressure.vir '18446744073709551615\n123456789\ntrue\nfalse\ntrue\nfalse\ntrue'
+check tests/fixtures/memory/kernel.vir "$(python3 tests/memory_expected.py)"
+check tests/fixtures/memory/pressure.vir '18446744073709551615\n123456789\ntrue\nfalse\ntrue\nfalse\ntrue'
 printf '%s\n' 'm=Memory.allocate(8,4096); m.write(0,8,123); io.println(m.read(0,8))' > "$TMP/align.vir"
 VIREL_EXPECT_FIRST_STORE_ALIGNMENT=4096 check "$TMP/align.vir" '123' 16384
 trapcase() {

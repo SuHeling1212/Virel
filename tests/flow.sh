@@ -9,7 +9,7 @@ check() {
         python3 tests/check_elf.py "$tmp/$level" "$2"
     done
 }
-check examples/flow/kernel.vir '[42, 6]\n[42, 2]'
+check tests/fixtures/flow/kernel.vir '[42, 6]\n[42, 2]'
 grep -E 'Flow IR blocks=[1-9].*propagated=[1-9]' "$tmp/log"
 test "$(wc -c < "$tmp/3")" -lt "$(wc -c < "$tmp/0")"
 cat > "$tmp/mixed.vir" <<'VIR'
@@ -32,8 +32,8 @@ io.println(i+2)
 VIR
 check "$tmp/mixed.vir" '[30, 6]\n[30, 6]\n61\n65\n89\n90'
 for budget in 0 1 12 60; do
-    ./virelc --target arm64-virt-runtime examples/flow/kernel.vir -o "$tmp/b" --opt-level 3 --opt-budget "$budget"
+    ./virelc --target arm64-virt-runtime tests/fixtures/flow/kernel.vir -o "$tmp/b" --opt-level 3 --opt-budget "$budget"
     python3 tests/check_elf.py "$tmp/b" '[42, 6]\n[42, 2]'
 done
-check examples/loops/kernel.vir '5050\n0\n10201/2\n0'
+check tests/fixtures/loops/kernel.vir '5050\n0\n10201/2\n0'
 test "$(wc -c < "$tmp/3")" -lt "$(wc -c < "$tmp/0")"

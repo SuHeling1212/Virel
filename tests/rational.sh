@@ -8,10 +8,10 @@ check() {
     ./virelc --target arm64-virt-runtime "$1" -o "$TMP/kernel.elf" --heap-bytes "${3:-16384}"
     python3 tests/check_elf.py "$TMP/kernel.elf" "$2"
 }
-check examples/numbers/rational.vir "$(python3 tests/rational_expected.py)"
+check tests/fixtures/numbers/rational.vir "$(python3 tests/rational_expected.py)"
 expected=$(python3 tests/rational_cases.py "$TMP/rational-random.vir")
 VIREL_TRACE_STEPS=5000000 check "$TMP/rational-random.vir" "$expected" 32768
-VIREL_TRACE_STEPS=3000000 check examples/numbers/rational-pressure.vir 'true\n[20/3, 4, 20/7]\nBox { a: 21/10, values: [1/5, 3/10] }\ntrue\ntrue' 4096
+VIREL_TRACE_STEPS=3000000 check tests/fixtures/numbers/rational-pressure.vir 'true\n[20/3, 4, 20/7]\nBox { a: 21/10, values: [1/5, 3/10] }\ntrue\ntrue' 4096
 trapcase() {
     printf '%s\n' "$1" > "$TMP/trap.vir"
     check "$TMP/trap.vir" "${2:-Virel trap: integer, division or stack safety violation}" 4096

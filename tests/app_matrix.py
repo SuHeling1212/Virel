@@ -4,7 +4,7 @@ from pathlib import Path
 from sustained import guest, expire
 signal.signal(signal.SIGALRM,expire)
 rng=random.Random(20261228)
-src=Path('examples/acceptance/workloads.vir').read_text()
+src=Path('tests/fixtures/acceptance/workloads.vir').read_text()
 checks=[]
 def check(expr,value):
     checks.append((expr,int(value)))

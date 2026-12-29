@@ -28,7 +28,7 @@ signal.signal(signal.SIGALRM,timeout)
 with tempfile.TemporaryDirectory() as tmp:
     for level in range(4):
         out=Path(tmp)/'kernel'
-        cmd=['./virelc','--target','arm64-virt-runtime','examples/bench/kernel.vir','-o',str(out),
+        cmd=['./virelc','--target','arm64-virt-runtime','tests/fixtures/bench/kernel.vir','-o',str(out),
              '--allow-hardware','counter','--opt-level',str(level),'--mmu','on']
         builds=[]
         samples=[]

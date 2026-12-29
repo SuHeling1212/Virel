@@ -9,7 +9,7 @@
 - P4 影响范围、DAG、规则匹配、增量编译；安全性与预算独立。
 - P5 裸机硬件、异常与 MMU、UART、时钟、中断、调度。
 - P6 系统对象、驱动、存储、IPC、窗口及进程隔离。
-- P7 Virel 编译器/编辑器，自举并可在系统上编译内核。
+- P7 Virel 编译器，自举并可在系统上编译内核。
 - P8 持久化执行，故障注入、掉电恢复、外部副作用一致性测试。
 
 每个阶段更新本文件状态。首次裸机验收：QEMU virt UART 打印 Hello from Virel!；未安装 QEMU 时只能报告静态验证。
@@ -47,18 +47,18 @@
 - P3o（P3 部分）：命名函数一等值、function(name,arity) 显式重载、通过变量/表达式调用、参数/返回/类字段/同质集合及真实函数名输出、声明身份比较；静态回调特化 array.map/filter，保持求值顺序、原数组快照和对象身份。4 KiB GC 压力、回调旧对象 trap、10 项编译拒绝、跨模块引用、QEMU MMU on/off 正例与负例。单声明函数类型，闭包、动态目标联合和一般函数对象待实现。
 - P3p（P3/P5 部分）：原生 UTF-8 控制台 readKey/readLine、可增长受检行缓冲区、原始定长 read、预验证 write 字节数组及 UART.receive；CR/LF/CRLF、Unicode 辅助平面、原始 ESC、零长度、4 KiB 堆长行、五项运行期 trap 与五项编译拒绝；独立 tracer 及交互 QEMU 正例。阻塞轮询，未实现 EOF/超时、行编辑、中断及进程级终端。
 - P5b（P5 部分）增加 UART.readable() 非阻塞查询。用单个 NUL 字节测试重复查询、接收与队列排空，覆盖失效设备、参数数量及寄存器类型错误。尚无中断驱动接收。
-- M1a 在 examples/boot/arch/virt.vir 提供 Timer 和 Serial 对象。计时从 Timer 创建开始，单位为毫秒。串口仍使用轮询。测试覆盖缺少任一设备授权及 MMU 开关下的裸机输出。
-- M2a 交互式裸机 Shell 位于 examples/boot/kernel.vir。提供 help、echo、uptime、page、halt。TTY 支持回显、退格、Ctrl-U、CR/LF/CRLF 及 128 字符上限，拒绝执行截断或非法行。tests/shell_qemu.py 使用 32 KiB 堆验证交互和重复命令。当前单核 EL1，下一步需要用户态入口、受检系统调用、独立页表、异常恢复及抢占式调度。窗口和图形推迟至文本终端与进程隔离之后。
+- M1a 在 tests/fixtures/boot/arch/virt.vir 提供 Timer 和 Serial 对象。计时从 Timer 创建开始，单位为毫秒。串口仍使用轮询。测试覆盖缺少任一设备授权及 MMU 开关下的裸机输出。
+- M2a 交互式裸机 Shell 位于 tests/fixtures/boot/kernel.vir。提供 help、echo、uptime、page、halt。TTY 支持回显、退格、Ctrl-U、CR/LF/CRLF 及 128 字符上限，拒绝执行截断或非法行。tests/shell_qemu.py 使用 32 KiB 堆验证交互和重复命令。当前单核 EL1，下一步需要用户态入口、受检系统调用、独立页表、异常恢复及抢占式调度。窗口和图形推迟至文本终端与进程隔离之后。
 - 编译器拆分为 12 个 Java 源文件。词法、语法、模块、影响分析及两个后端独立编译。22 个示例入口与拆分前 ELF 逐字节相同。RuntimeArm64 内部仍包含类型推导、代码生成和运行库。
-- 对象组合支持 array.empty(类名)。examples/tree/kernel.vir 验证共享节点、回边、循环打印与容器销毁。4 KiB 堆、跨模块类型、GC 压力、六项拒绝测试和 MMU 开关两种 QEMU 启动通过。
+- 对象组合支持 array.empty(类名)。tests/fixtures/tree/kernel.vir 验证共享节点、回边、循环打印与容器销毁。4 KiB 堆、跨模块类型、GC 压力、六项拒绝测试和 MMU 开关两种 QEMU 启动通过。
 - 扩展 ARM64 栈参数传递，覆盖 9 参数递归、11 参数函数值、派生构造与 super、64 参数有副作用表达式及 65 参数拒绝。
-- P4c 新增 ScalarPass，O3 直线常量传播、删除无用赋值、有限纯函数求值和临时对象字段替换。examples/scalar/kernel.vir 在 MMU 关闭时 O2 为 40896 字节，O3 为 40480 字节，输出相同。
-- P3q 支持 null、null(类名)、可空递归字段、空值比较及打印。tests/nullable.sh 覆盖五种非法访问和七项编译拒绝，examples/nullable 演示断链与销毁的区别。
+- P4c 新增 ScalarPass，O3 直线常量传播、删除无用赋值、有限纯函数求值和临时对象字段替换。tests/fixtures/scalar/kernel.vir 在 MMU 关闭时 O2 为 40896 字节，O3 为 40480 字节，输出相同。
+- P3q 支持 null、null(类名)、可空递归字段、空值比较及打印。tests/nullable.sh 覆盖五种非法访问和七项编译拒绝，tests/fixtures/nullable 演示断链与销毁的区别。
 - P3r ARM64 栈上处理器链实现 try/catch/throw 字符串异常。测试递归、重抛、循环跳转、回调、GC、未捕获停机及安全错误不可捕获。
 - P4d 宿主编译器增量会话支持按内容复用模块 AST 和整份未变化的 ARM64 输出。测试覆盖同长度同时间戳的依赖修改、删除、语法错误、修复及冷构建逐字节一致性。未缓存独立函数机器码。
 - P3s 原生闭包与函数目标集合。验证运行期切换、返回函数、混合目标数组、闭包回调、长参数捕获、失效对象及 4 KiB GC 压力。
 - P3t 数学库新增 9 个超越函数、pi/e 和指定位数平方根。tests/math_oracle.py 生成 27 项数值对照及五项拒绝输入，在 QEMU 上执行。
-- P4e 新增 FlowIR 的 CFG、SSA 合流和工作队列常量传播。examples/flow 覆盖循环回边和多分支，tests/flow.sh 检查 O0/O3 行为、小预算回退和 ELF 大小。
+- P4e 新增 FlowIR 的 CFG、SSA 合流和工作队列常量传播。tests/fixtures/flow 覆盖循环回边和多分支，tests/flow.sh 检查 O0/O3 行为、小预算回退和 ELF 大小。
 - P4f EscapePass 对局部简单记录进行逃逸分析与标量替换。包括别名、外传、闭包、析构、构造副作用、循环字段修改的正反例。
 - P7a 独立 GCC 14 编译目标对象与 Virel 互调，验证十个整数参数、最大 u64、负值拒绝、缺失符号和截断 ELF。测试在 QEMU MMU 开关下通过。
 - P7b TimerIRQ。QEMU virt GICv3 单核连续三次重新设置虚拟定时器并从 IRQ 返回。验证 EL1、Aff0、初始及最终中断数、非法间隔和五种编译拒绝。
@@ -75,9 +75,9 @@
 本节沿用近期编译器的 P7a–m 编号。早期总路线中的自举、系统和持久化仍暂缓。目标是开始开发单核实验内核。平台为 QEMU virt、Cortex-A57、128 MiB、GICv3，冷启动。编译器在宿主机上使用 Java 21，镜像无需 JVM。
 
 ```sh
-./virelc --target arm64-virt-runtime examples/tasks/kernel.vir -o /tmp/tasks.elf \
+./virelc --target arm64-virt-runtime tests/fixtures/tasks/kernel.vir -o /tmp/tasks.elf \
     --mmu on --allow-hardware timer --opt-level 3 \
-    --task-a examples/tasks/a.vir --task-b examples/tasks/b.vir
+    --task-a tests/fixtures/tasks/a.vir --task-b tests/fixtures/tasks/b.vir
 qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a57 -smp 1 -m 128M \
     -nodefaults -display none -serial stdio -monitor none -kernel /tmp/tasks.elf
 ```
@@ -119,7 +119,7 @@ QEMU 10.0.13 使用 icount shift=0，读取 CNTVCT_EL0 差值。每级预热一�
 - P7q 新增 virel_i64_N_name 全有符号参数与返回值绑定，跨对象分支校验符号签名。QEMU 验证有符号极值和越界。仍限整数和单 RX 段。
 - P7r 在无外部调用的叶函数内按循环权重跨块缓存一个局部变量到 x18，栈保留 GC 根。循环 TST 快速路径。benchmark 的 O2/O3 从 62506 降至 60631 个模拟计时单位，尚非通用图着色分配。
 - P7s --worker worker.vir 配合 --task-a、timer 和 MMU，CPU.start() 通过 PSCI HVC 启动第二核心，工作程序独立栈和堆，可信 EL1，保留两份动态上下文。Shared 操作同步，完成后停驻。双核各执行一万次原子加，结果 20000。
-- P7t VirtBoard 集中定义板级地址、上下文物理布局和早期串口配置。examples/tasks/virt.vir 通过 Virel 对象管理任务和共享页，必须先 close() 再销毁包装对象。硬件后端仍专用于 QEMU virt。
+- P7t VirtBoard 集中定义板级地址、上下文物理布局和早期串口配置。tests/fixtures/tasks/virt.vir 通过 Virel 对象管理任务和共享页，必须先 close() 再销毁包装对象。硬件后端仍专用于 QEMU virt。
 
 ## 编译器验收首轮（沿用近期 P8 编号，早期系统路线中的持久化仍暂缓）
 

@@ -4,7 +4,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
-./virelc --target arm64-virt-runtime examples/string-kernel.vir -o "$TMP/strings.elf"
+./virelc --target arm64-virt-runtime tests/fixtures/string-kernel.vir -o "$TMP/strings.elf"
 python3 tests/check_elf.py "$TMP/strings.elf" "$(python3 tests/string_expected.py)"
 checktrap() {
     printf '%s\n' "$1" > "$TMP/trap.vir"

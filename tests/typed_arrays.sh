@@ -8,7 +8,7 @@ check() {
     ./virelc --target arm64-virt-runtime "$1" -o "$TMP/kernel.elf" --heap-bytes 4096
     python3 tests/check_elf.py "$TMP/kernel.elf" "$2"
 }
-check examples/typed-arrays/kernel.vir "$(python3 tests/typed_array_expected.py)"
+check tests/fixtures/typed-arrays/kernel.vir "$(python3 tests/typed_array_expected.py)"
 cat > "$TMP/cycle.vir" <<'VIR'
 class Base {}
 class Holder { members=[new Base()] }

@@ -9,10 +9,10 @@ check() {
         python3 tests/check_elf.py "$tmp/$level" "$2"
     done
 }
-check examples/scalar/kernel.vir '50\n2'
+check tests/fixtures/scalar/kernel.vir '50\n2'
 grep 'eliminated=4, specialized=1, scalar fields=1' "$tmp/3.log"
 test "$(wc -c <"$tmp/3")" -lt "$(wc -c <"$tmp/2")"
-./virelc --target arm64-virt-runtime examples/scalar/kernel.vir -o "$tmp/zero" --opt-level 3 --opt-budget 0
+./virelc --target arm64-virt-runtime tests/fixtures/scalar/kernel.vir -o "$tmp/zero" --opt-level 3 --opt-budget 0
 python3 tests/check_elf.py "$tmp/zero" '50\n2'
 echo 'func f(x) { io.println(x); return x }; a=3; b=f(a); a++; io.println(a); x=1/0' >"$tmp/t.vir"
 check "$tmp/t.vir" '3\n4\nVirel trap: integer, division or stack safety violation'

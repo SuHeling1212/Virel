@@ -8,7 +8,7 @@ check() {
     ./virelc --target arm64-virt-runtime "$1" -o "$TMP/kernel.elf" --heap-bytes "${3:-16384}"
     python3 tests/check_elf.py "$TMP/kernel.elf" "$2"
 }
-check examples/numbers/wide.vir "$(python3 tests/wide_expected.py)"
+check tests/fixtures/numbers/wide.vir "$(python3 tests/wide_expected.py)"
 expected=$(python3 tests/wide_cases.py "$TMP/random.vir")
 check "$TMP/random.vir" "$expected" 16384
 cat > "$TMP/pressure.vir" <<'VIR'

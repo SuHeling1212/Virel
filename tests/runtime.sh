@@ -6,11 +6,11 @@ cd "$ROOT"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 ./virelc --self-test
-./virelc --target arm64-virt examples/hello-kernel.vir -o "$TMP/hello.elf"
+./virelc --target arm64-virt tests/fixtures/hello-kernel.vir -o "$TMP/hello.elf"
 python3 tests/check_elf.py "$TMP/hello.elf" 'Hello from Virel!'
-./virelc --target arm64-virt-runtime examples/runtime-kernel.vir -o "$TMP/runtime.elf"
+./virelc --target arm64-virt-runtime tests/fixtures/runtime-kernel.vir -o "$TMP/runtime.elf"
 python3 tests/check_elf.py "$TMP/runtime.elf" '40\n720\n42\n-9223372036854775808\ntrue\n4\n2'
-./virelc --target arm64-virt-runtime examples/runtime-kernel.vir -o "$TMP/again.elf"
+./virelc --target arm64-virt-runtime tests/fixtures/runtime-kernel.vir -o "$TMP/again.elf"
 cmp "$TMP/runtime.elf" "$TMP/again.elf"
 cat > "$TMP/edge.vir" <<'VIR'
 func eight(a,b,c,d,e,f,g,h) { return a+b+c+d+e+f+g+h }
@@ -102,7 +102,6 @@ echo 'Runtime bootstrap suite passed (instruction tracer, not actual hardware).'
 
 ./tests/console.sh
 ./tests/board.sh
-./tests/editor.sh
 ./tests/tree.sh
 ./tests/arguments.sh
 ./tests/scalar.sh

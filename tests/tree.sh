@@ -6,7 +6,7 @@ trap 'rm -rf "$tmp"' EXIT
 compile() {
     ./virelc --target arm64-virt-runtime "$1" -o "$tmp/tree" --heap-bytes 4096
 }
-compile examples/tree/kernel.vir
+compile tests/fixtures/tree/kernel.vir
 python3 tests/check_elf.py "$tmp/tree" 'Tree { root: Node { value: 1, children: [Node { value: 7, children: [], func add }, Node { value: 7, children: [], func add }], func add } }\ntrue\nNode { value: 7, children: [Node { value: 1, children: [<cycle>, <cycle>], func add }], func add }\ntrue'
 echo 'namespace graph { class Leaf { nodes=array.empty(Leaf) } }' > "$tmp/lib.vir"
 echo 'import "lib.vir"; a=array.empty(graph.Leaf); x=new graph.Leaf(); x.nodes=array.append(a,x); i=0; while i<80 { scratch=array.fill(64,i); i++ }; io.println(x.nodes[0]==x); io.println(#a)' > "$tmp/test.vir"

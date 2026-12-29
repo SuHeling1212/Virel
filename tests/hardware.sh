@@ -9,7 +9,7 @@ check() {
     ./virelc --target arm64-virt-runtime "$1" -o "$TMP/kernel.elf" --heap-bytes 4096 --allow-hardware uart0,counter
     python3 tests/check_elf.py "$TMP/kernel.elf" "$2"
 }
-check examples/hardware/kernel.vir "$expected"
+check tests/fixtures/hardware/kernel.vir "$expected"
 trapcase() {
     printf '%s\n' "$1" > "$TMP/trap.vir"
     check "$TMP/trap.vir" "${2:-Virel trap: hardware register access denied}"

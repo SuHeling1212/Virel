@@ -8,7 +8,7 @@ check() {
     ./virelc --target arm64-virt-runtime "$1" -o "$TMP/kernel.elf" --heap-bytes "${3:-16384}"
     VIREL_TRACE_STEPS=4000000 python3 tests/check_elf.py "$TMP/kernel.elf" "$2"
 }
-check examples/text-library/kernel.vir "$(python3 tests/text_library_expected.py)"
+check tests/fixtures/text-library/kernel.vir "$(python3 tests/text_library_expected.py)"
 # Command substitution strips trailing newlines, but the expected script uses literal \n separators.
 expected=$(python3 tests/text_library_cases.py "$TMP/random.vir")
 check "$TMP/random.vir" "$expected" 65536

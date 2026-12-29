@@ -8,7 +8,7 @@ check() {
     ./virelc --target arm64-virt-runtime "$1" -o "$TMP/kernel.elf" --heap-bytes "${3:-16384}"
     VIREL_TRACE_STEPS=4000000 python3 tests/check_elf.py "$TMP/kernel.elf" "$2"
 }
-check examples/array-library/kernel.vir "$(python3 tests/array_library_expected.py)"
+check tests/fixtures/array-library/kernel.vir "$(python3 tests/array_library_expected.py)"
 expected=$(python3 tests/array_library_cases.py "$TMP/random.vir")
 check "$TMP/random.vir" "$expected" 65536
 cat > "$TMP/pressure.vir" <<'VIR'

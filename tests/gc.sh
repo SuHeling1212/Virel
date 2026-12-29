@@ -8,7 +8,7 @@ check() {
     ./virelc --target arm64-virt-runtime "$1" -o "$TMP/kernel.elf" --heap-bytes 4096
     python3 tests/check_elf.py "$TMP/kernel.elf" "$2"
 }
-check examples/gc/kernel.vir '99\n123\n7\nfalse\nBox\nfalse'
+check tests/fixtures/gc/kernel.vir '99\n123\n7\nfalse\nBox\nfalse'
 cat > "$TMP/stale.vir" <<'VIR'
 class Box { x=7 }
 a=new Box()
@@ -56,7 +56,7 @@ io.println(b[0])
 VIR
 check "$TMP/interior.vir" '1107296280\n49'
 for bytes in 0 1023 1025 16777224 bogus; do
-    if ./virelc --target arm64-virt-runtime examples/gc/kernel.vir -o "$TMP/invalid.elf" --heap-bytes "$bytes"; then
+    if ./virelc --target arm64-virt-runtime tests/fixtures/gc/kernel.vir -o "$TMP/invalid.elf" --heap-bytes "$bytes"; then
         echo "Invalid heap size accepted: $bytes" >&2; exit 1
     fi
     test ! -e "$TMP/invalid.elf"

@@ -4,9 +4,9 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
-./virelc --target arm64-virt-runtime examples/generics/kernel.vir -o "$TMP/generics.elf"
+./virelc --target arm64-virt-runtime tests/fixtures/generics/kernel.vir -o "$TMP/generics.elf"
 python3 tests/check_elf.py "$TMP/generics.elf" '[1, 2]\n[8, 2]\n9\ntrue\ntrue\nfalse\nnot early\n[1, 2]\n17'
-./virelc --target arm64-virt-runtime examples/generics/kernel.vir -o "$TMP/again.elf"
+./virelc --target arm64-virt-runtime tests/fixtures/generics/kernel.vir -o "$TMP/again.elf"
 cmp "$TMP/generics.elf" "$TMP/again.elf"
 reject() {
     printf '%s\n' "$1" > "$TMP/bad.vir"

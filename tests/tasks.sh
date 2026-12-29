@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 . tests/run-image.inc
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
-d=examples/tasks
+d=tests/fixtures/tasks
 build(){
  ./virelc --target arm64-virt-runtime "$1" -o "$t/main" --mmu on --allow-hardware timer --opt-level 3 --task-a "$2" --task-b "$3"
 }
@@ -25,7 +25,7 @@ io.println(CPU.resumeB(10000000)); CPU.unmapA(); io.println(CPU.resumeA(10000000
 Shared.store(0,18446744073709551615); io.println(Shared.fetchAdd(0,1)); io.println(Shared.load(0))' >"$t/kernel.vir"
 build "$t/kernel.vir" "$t/share.vir" "$t/share.vir"
 run_image "$t/main" '2\n42\n3\n3\n18446744073709551615\n0'
-./virelc --target arm64-virt-runtime examples/irq/device.vir -o "$t/uart" --mmu on --allow-hardware timer,uart0
+./virelc --target arm64-virt-runtime tests/fixtures/irq/device.vir -o "$t/uart" --mmu on --allow-hardware timer,uart0
 python3 - "$t/uart" <<'PY'
 import subprocess,sys,signal
 p=subprocess.Popen(['qemu-system-aarch64','-machine','virt,gic-version=3','-nodefaults','-cpu','cortex-a57','-display','none','-serial','stdio','-kernel',sys.argv[1]],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
@@ -113,7 +113,7 @@ echo 'IRQ.signal(42); io.println(IRQ.wait(42,6250000)); io.println(IRQ.wait(63,6
 ./virelc --target arm64-virt-runtime "$t/spi.vir" -o "$t/spi" --mmu on --allow-hardware timer,spi
 run_image "$t/spi" '42\n27\n63'
 if build "$t/spi.vir" "$d/a.vir" "$d/b.vir"; then exit 1; fi
-./virelc --target arm64-virt-runtime examples/smp/kernel.vir -o "$t/smp" --mmu on --allow-hardware timer --task-a "$d/a.vir" --worker examples/smp/worker.vir --opt-level 3
+./virelc --target arm64-virt-runtime tests/fixtures/smp/kernel.vir -o "$t/smp" --mmu on --allow-hardware timer --task-a "$d/a.vir" --worker tests/fixtures/smp/worker.vir --opt-level 3
 VIREL_CPUS=2 run_image "$t/smp" 'true\n20000'
 VIREL_CPUS=2 run_image "$t/smp" 'true\n20000'
 build "$d/objects.vir" "$d/a.vir" "$d/b.vir"

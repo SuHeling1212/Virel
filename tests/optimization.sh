@@ -6,7 +6,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 expected='[1, 1, 1, 1]\n1\n[2/3, 2/3, 4/9, 2/3]\n[100000000000000000000, 100000000000000000000, 10000000000000000000000000000000000000000, 100000000000000000000]\n50\nVirel0\n4\n2'
 for level in 0 1 2 3; do
-    ./virelc --target arm64-virt-runtime examples/optimization/kernel.vir -o "$TMP/o$level.elf" --opt-level "$level" > "$TMP/o$level.log"
+    ./virelc --target arm64-virt-runtime tests/fixtures/optimization/kernel.vir -o "$TMP/o$level.elf" --opt-level "$level" > "$TMP/o$level.log"
     cat "$TMP/o$level.log"
     python3 tests/check_elf.py "$TMP/o$level.elf" "$expected"
 done
@@ -16,13 +16,13 @@ grep -Eq 'rules=[1-9][0-9]*, folds=[1-9][0-9]*, DAG reuse=[1-9][0-9]*' "$TMP/o2.
 test "$(wc -c < "$TMP/o2.elf")" -lt "$(wc -c < "$TMP/o1.elf")"
 test "$(wc -c < "$TMP/o1.elf")" -lt "$(wc -c < "$TMP/o0.elf")"
 test "$(wc -c < "$TMP/o3.elf")" -le "$(wc -c < "$TMP/o2.elf")"
-./virelc --target arm64-virt-runtime examples/optimization/kernel.vir -o "$TMP/repeat.elf" --opt-level 3
+./virelc --target arm64-virt-runtime tests/fixtures/optimization/kernel.vir -o "$TMP/repeat.elf" --opt-level 3
 cmp "$TMP/repeat.elf" "$TMP/o3.elf"
-./virelc --target arm64-virt-runtime examples/optimization/kernel.vir -o "$TMP/zero.elf" --opt-budget 0
+./virelc --target arm64-virt-runtime tests/fixtures/optimization/kernel.vir -o "$TMP/zero.elf" --opt-budget 0
 cmp "$TMP/zero.elf" "$TMP/o0.elf"
-./virelc --target arm64-virt-runtime examples/optimization/kernel.vir -o "$TMP/again.elf"
+./virelc --target arm64-virt-runtime tests/fixtures/optimization/kernel.vir -o "$TMP/again.elf"
 cmp "$TMP/again.elf" "$TMP/o2.elf"
-./virelc --target arm64-virt-runtime examples/optimization/kernel.vir -o "$TMP/budget.elf" --opt-budget 1
+./virelc --target arm64-virt-runtime tests/fixtures/optimization/kernel.vir -o "$TMP/budget.elf" --opt-budget 1
 python3 tests/check_elf.py "$TMP/budget.elf" "$expected"
 trapcase() {
     printf '%s\n' "$1" > "$TMP/trap.vir"
