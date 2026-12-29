@@ -1,0 +1,122 @@
+{
+  "string": [
+    "codePointAt",
+    "contains",
+    "decode",
+    "encode",
+    "fromCodePoint",
+    "indexOf",
+    "join",
+    "length",
+    "lower",
+    "replace",
+    "slice",
+    "split",
+    "trim",
+    "upper"
+  ],
+  "map": [
+    "contains",
+    "empty",
+    "get",
+    "keys",
+    "merge",
+    "put",
+    "remove",
+    "values"
+  ],
+  "io": [
+    "print",
+    "println",
+    "read",
+    "readKey",
+    "readLine",
+    "write"
+  ],
+  "array": [
+    "append",
+    "concat",
+    "contains",
+    "empty",
+    "fill",
+    "filter",
+    "indexOf",
+    "insert",
+    "map",
+    "remove",
+    "reverse",
+    "slice",
+    "sort"
+  ],
+  "Memory": [
+    "allocate",
+    "pageSize",
+    "sizeOf"
+  ],
+  "device": [
+    "get"
+  ],
+  "hardware": [
+    "register"
+  ],
+  "Timer": [
+    "arm",
+    "interrupts",
+    "wait",
+    "waitDevice"
+  ],
+  "CPU": [
+    "create",
+    "id",
+    "level",
+    "mapA",
+    "mapB",
+    "release",
+    "resume",
+    "resumeA",
+    "resumeB",
+    "start",
+    "unmapA",
+    "unmapB",
+    "value",
+    "yield"
+  ],
+  "IRQ": [
+    "signal",
+    "wait"
+  ],
+  "Pages": [
+    "allocate",
+    "free",
+    "map",
+    "unmap"
+  ],
+  "Shared": [
+    "fence",
+    "fetchAdd",
+    "load",
+    "store"
+  ],
+  "math": [
+    "abs",
+    "acos",
+    "asin",
+    "atan",
+    "ceil",
+    "cos",
+    "exp",
+    "floor",
+    "gcd",
+    "lcm",
+    "ln",
+    "log",
+    "max",
+    "min",
+    "pow",
+    "round",
+    "sin",
+    "sqrt",
+    "sum",
+    "tan"
+  ]
+}

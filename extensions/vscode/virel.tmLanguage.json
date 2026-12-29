@@ -1,0 +1,95 @@
+{
+  "scopeName": "source.virel",
+  "name": "Virel",
+  "patterns": [
+    {
+      "name": "comment.line.double-slash.virel",
+      "match": "//.*$"
+    },
+    {
+      "name": "comment.block.virel",
+      "begin": "/\\*",
+      "end": "\\*/"
+    },
+    {
+      "name": "string.quoted.double.virel",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.virel",
+          "match": "\\\\[nrt\"\\\\0]"
+        }
+      ]
+    },
+    {
+      "match": "\\b(class)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.virel"
+        },
+        "2": {
+          "name": "entity.name.type.class.virel"
+        }
+      }
+    },
+    {
+      "match": "\\b(func)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.virel"
+        },
+        "2": {
+          "name": "entity.name.function.virel"
+        }
+      }
+    },
+    {
+      "match": "\\b(namespace)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.virel"
+        },
+        "2": {
+          "name": "entity.name.namespace.virel"
+        }
+      }
+    },
+    {
+      "name": "keyword.control.virel",
+      "match": "\\b(?:if|else|while|for|in|break|continue|return|try|catch|throw|import|include)\\b"
+    },
+    {
+      "name": "storage.modifier.virel",
+      "match": "\\b(?:public|private|const|extends)\\b"
+    },
+    {
+      "name": "keyword.operator.virel",
+      "match": "\\b(?:and|or|not|new)\\b"
+    },
+    {
+      "name": "constant.language.virel",
+      "match": "\\b(?:true|false|null)\\b"
+    },
+    {
+      "name": "variable.language.virel",
+      "match": "\\b(?:this|super)\\b"
+    },
+    {
+      "name": "support.class.virel",
+      "match": "\\b(?:string|map|io|array|Memory|device|hardware|Timer|CPU|IRQ|Pages|Shared|math)\\b"
+    },
+    {
+      "name": "constant.numeric.virel",
+      "match": "\\b(?:0[xX][0-9a-fA-F]+|[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\\b"
+    },
+    {
+      "name": "entity.name.function.virel",
+      "match": "[\\p{L}_][\\p{L}\\p{Nd}_]*(?=\\s*\\()"
+    },
+    {
+      "name": "keyword.operator.virel",
+      "match": "[+*/%=!<>&|~^#-]+"
+    }
+  ]
+}

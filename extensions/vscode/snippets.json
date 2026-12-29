@@ -1,0 +1,8 @@
+{
+  "Function":{"prefix":"func","body":["func ${1:name}(${2:x}) {","\treturn ${3:x}","}"]},
+  "Class":{"prefix":"class","body":["class ${1:Counter} {","\tprivate value=0","\tpublic func get() { return this.value }","}"]},
+  "Print line":{"prefix":"println","body":"io.println(${1:\"Hello, Virel!\"})"},
+  "If":{"prefix":"if","body":["if ${1:true} {","\t$0","}"]},
+  "While":{"prefix":"while","body":["while ${1:i<n} {","\t$0","\ti++","}"]},
+  "Try catch":{"prefix":"try","body":["try {","\t${1:work()}","} catch (${2:err}) {","\tio.println($2)","}"]}
+}

@@ -1,0 +1,33 @@
+{
+  "name": "virel",
+  "displayName": "Virel",
+  "description": "Virel language support for .vir files, syntax diagnostics and ARM64 builds.",
+  "publisher": "SuHeling1212",
+  "version": "0.1.0",
+  "repository": {"type":"git","url":"https://github.com/SuHeling1212/Virel.git","directory":"extensions/vscode"},
+  "engines": {"vscode":"^1.85.0"},
+  "categories": ["Programming Languages","Snippets"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {"supported":"limited","description":"Compiler commands are disabled until the workspace is trusted.","restrictedConfigurations":["virel.compilerPath"]},
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "languages": [{"id":"virel","aliases":["Virel","virel"],"extensions":[".vir"],"configuration":"./language.json"}],
+    "grammars": [{"language":"virel","scopeName":"source.virel","path":"./virel.tmLanguage.json"}],
+    "snippets": [{"language":"virel","path":"./snippets.json"}],
+    "commands": [
+      {"command":"virel.check","title":"Virel: Check Syntax","enablement":"editorLangId == virel && isWorkspaceTrusted"},
+      {"command":"virel.build","title":"Virel: Build ARM64 ELF","enablement":"editorLangId == virel && isWorkspaceTrusted","icon":"$(tools)"}
+    ],
+    "menus":{"editor/title":[{"command":"virel.build","when":"editorLangId == virel && isWorkspaceTrusted","group":"navigation"}]},
+    "configuration": {
+      "title":"Virel",
+      "properties": {
+        "virel.compilerPath":{"type":"string","default":"virelc","scope":"machine","description":"Executable on PATH or absolute path to the Virel compiler."},
+        "virel.checkOnSave":{"type":"boolean","default":true,"description":"Run virelc --parse on saved .vir files in trusted workspaces."},
+        "virel.optimization":{"type":"integer","minimum":0,"maximum":3,"default":2,"description":"ARM64 runtime optimization level."}
+      }
+    }
+  }
+}
