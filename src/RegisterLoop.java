@@ -125,7 +125,7 @@ final class RegisterLoop {
         drop(l);drop(y.reg);return new Value(dst,max);
     }
     void attempt(Node loop,String exit){
-        try{plan(loop,exit);}catch(Reject|ArithmeticException ignored){/* nothing emitted before validation */}
+        try{plan(loop,exit);}catch(Reject|ArithmeticException ignored){if(a.optLevel>=3)new GuardedLoop(a).attempt(loop,exit);}
     }
     private void plan(Node loop,String exit){
         Node cond=left(loop),block=right(loop);
