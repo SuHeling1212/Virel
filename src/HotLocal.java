@@ -37,13 +37,6 @@ final class HotLocal {
         }
         return result;
     }
-    // Include operands of nested scalar predicates in the same global
-    // coloring as direct loop bounds. Never descend into calls or indices.
-    private void predicate(Node n){
-        if(n.tag().equals("name"))range(n.value()).test=true;
-        else if(n.tag().equals("binary")&&backend.optStep())
-            for(Node child:n.children())predicate(child);
-    }
     private boolean walk(Node n,int weight){
         if(!backend.optStep())return false;
         boolean loop=Set.of("while","for","foreach").contains(n.tag());
@@ -51,7 +44,7 @@ final class HotLocal {
             weight=Math.min(1000,weight*10);
             Node condition=n.children().get(n.tag().equals("for")?1:0);
             if(condition.tag().equals("binary"))
-                predicate(condition);
+                for(Node c:condition.children())if(c.tag().equals("name"))range(c.value()).test=true;
         }
         switch(n.tag()){
             case "number","boolean","if","block","while","for","return","expression","continue","break","empty","unary","postfix"->{}
