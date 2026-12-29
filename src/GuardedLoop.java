@@ -16,6 +16,10 @@ final class GuardedLoop {
     private final String slow,retry,done,head;
     private int next;
     private String index;
+    private boolean descending;
+    private int bound=-1;
+    private boolean inclusive;
+    private final Set<Integer> checkedBases=new HashSet<>();
     private record Value(int reg,long max) {}
     GuardedLoop(RuntimeArm64 a){
         this.a=a;
@@ -53,10 +57,23 @@ final class GuardedLoop {
         }
         Value sub=expr(r(n));
         int i=sub.reg;
+        // Direct indices below an invariant limit, or descending indices
+        // and their predecessors, need a single upper check at entry.
+        int counter=locals.get(index);
+        boolean previous=descending&&r(n).tag().equals("binary")&&r(n).value().equals("-")
+                &&l(r(n)).tag().equals("name")&&index.equals(l(r(n)).value())
+                &&Long.valueOf(1).equals(a.compactLiteral(r(r(n))));
+        boolean proven=(bound>=0&&i==counter)||previous;
+        if(proven&&checkedBases.add(base)){
+            entry.add(()->{
+                a.ld(16,base,0);a.cmp(16,bound);
+                a.bc(inclusive?RuntimeArm64.LS:RuntimeArm64.LO,slow);
+            });
+        }
         return common.computeIfAbsent(List.of("addr",base,i),k->{
             int reg=take();
             body.add(()->{
-                a.ld(16,base,0);a.cmp(i,16);a.bc(RuntimeArm64.HS,retry);
+                if(!proven){a.ld(16,base,0);a.cmp(i,16);a.bc(RuntimeArm64.HS,retry);}
                 a.imm(16,8);a.madd(reg,i,16,base);
             });
             return reg;
@@ -137,6 +154,16 @@ final class GuardedLoop {
         need(l(last).tag().equals("name"));
         index=l(last).value();
         int i=local(index);
+        Node cond=l(loop);
+        if(cond.tag().equals("binary")&&cond.value().equals("and"))cond=l(cond);
+        if(cond.tag().equals("binary")&&l(cond).tag().equals("name")&&index.equals(l(cond).value())){
+            if(postfix&&last.value().equals("--")){
+                descending=true;bound=i;inclusive=true;
+            }else if(Set.of("<","<=").contains(cond.value())&&
+                    (r(cond).tag().equals("name")&&!index.equals(r(cond).value())||a.compactLiteral(r(cond))!=null)){
+                bound=expr(r(cond)).reg;inclusive=cond.value().equals("<=");
+            }
+        }
         test(l(loop),false);
         int pos=0;
         Node first=statements.getFirst();

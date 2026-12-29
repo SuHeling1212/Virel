@@ -29,12 +29,27 @@ final class NeonLoop {
         if(!dest.tag().equals("index")||!l(dest).tag().equals("name")||!id(r(dest),i))return null;
         String name=l(dest).value();
         if(!a.assigned.contains(name)||!a.uniqueSlots.containsKey(name)||a.types.get(name)!=RuntimeArm64.Ty.ARRAY)return null;
-        if(!op(rem,"%")||!op(l(rem),"+")||!op(l(l(rem)),"*"))return null;
-        Node mul=l(l(rem));
-        Long k=a.compactLiteral(r(mul)),b=a.compactLiteral(r(l(rem))),d=a.compactLiteral(r(rem));
-        if(!id(l(mul),i)||k==null||b==null||d==null||k>0x3fffffffL||b>0x3fffffffL||
-           d==0||(d&(d-1))!=0)return null;
-        return new Series(name,k,b,2*d-1);
+        // Guarded i, scale and bias are at most 30 bits. Even the
+        // unmasked affine result therefore fits a tagged small integer.
+        long mask=-1;
+        Node term=rem;
+        if(op(term,"%")){
+            Long d=a.compactLiteral(r(term));
+            if(d==null||d==0||(d&(d-1))!=0)return null;
+            mask=2*d-1;term=l(term);
+        }
+        long bias=0,scale=1;
+        if(op(term,"+")){
+            Long b=a.compactLiteral(r(term));
+            if(b==null||b>0x3fffffffL)return null;
+            bias=b;term=l(term);
+        }
+        if(op(term,"*")){
+            Long k=a.compactLiteral(r(term));
+            if(k==null||k>0x3fffffffL)return null;
+            scale=k;term=l(term);
+        }
+        return id(term,i)?new Series(name,scale,bias,mask):null;
     }
     private void read(Node n,int reg,String slow){
         a.ld(reg,29,a.slots.get(n.value()));a.emit(0xf240001f|(reg<<5));a.bc(RuntimeArm64.EQ,slow);
@@ -68,13 +83,13 @@ final class NeonLoop {
             a.imm(4,2*s.scale);a.imm(5,2*s.bias+1);a.madd(9,0,4,5);a.add(10,9,4);
             a.emit(0x4e080d20|v);a.emit(0x4e181d40|v);
             a.imm(9,4*s.scale);a.emit(0x4e080d20|(v+1));
-            a.imm(9,s.mask);a.emit(0x4e080d20|(v+2));mask(v);
+            if(s.mask!=-1){a.imm(9,s.mask);a.emit(0x4e080d20|(v+2));mask(v);}
         }
         a.label(head);a.cmp(2,3);a.bc(RuntimeArm64.LO,tail);
         for(int j=0;j<streams.size();j++){
             int v=3*j;
             a.emit(0x3c810400|((11+j)<<5)|v); // STR Q, post increment
-            a.emit(0x4ee08400|((v+1)<<16)|(v<<5)|v);mask(v);
+            a.emit(0x4ee08400|((v+1)<<16)|(v<<5)|v);if(streams.get(j).mask!=-1)mask(v);
         }
         a.subi(2,2,2);a.branch(head);
         a.label(tail);a.zeroCmp(2);a.bc(RuntimeArm64.EQ,done);

@@ -54,7 +54,7 @@ final class LlvmRegion {
         if(n.tag().equals("name"))return value("load i128, ptr "+slot(n));
         need(n.tag().equals("binary"));
         String op=switch(n.value()){
-            case "+"->"add";case "-"->"sub";case "*"->"mul";default->throw new Skip();
+            case "+"->"add";case "-"->"sub";case "*"->"mul";case "%"->"urem";default->throw new Skip();
         };
         return value(op+" i128 "+emit(left(n))+", "+emit(right(n)));
     }
@@ -68,8 +68,8 @@ final class LlvmRegion {
             }
             case "expression"->{
                 Node x=left(n);
-                need(x.tag().equals("postfix")&&x.value().equals("++"));
-                line("store i128 "+value("add i128 "+emit(left(x))+", 1")+", ptr "+slot(left(x)));
+                need(x.tag().equals("postfix")&&Set.of("++","--").contains(x.value()));
+                line("store i128 "+value((x.value().equals("++")?"add":"sub")+" i128 "+emit(left(x))+", 1")+", ptr "+slot(left(x)));
             }
             case "while","if"->{
                 boolean loop=n.tag().equals("while");
@@ -118,7 +118,7 @@ final class LlvmRegion {
         long x=eval(left(n)),y=eval(right(n));
         return compact(switch(n.value()){
             case "+"->Math.addExact(x,y);case "-"->Math.subtractExact(x,y);
-            case "*"->Math.multiplyExact(x,y);default->throw new Skip();
+            case "*"->Math.multiplyExact(x,y);case "%"->x%y;default->throw new Skip();
         });
     }
     private boolean test(Node n){
@@ -133,7 +133,7 @@ final class LlvmRegion {
         switch(n.tag()){
             case "block"->n.children().forEach(this::run);
             case "assign"->state.put(left(n).value(),eval(right(n)));
-            case "expression"->{String k=left(left(n)).value();state.put(k,compact(state.get(k)+1));}
+            case "expression"->{String k=left(left(n)).value();state.put(k,compact(state.get(k)+(left(n).value().equals("++")?1:-1)));}
             case "while"->{while(test(left(n)))run(right(n));}
             case "if"->{if(test(left(n)))run(n.children().get(1));else if(n.children().size()==3)run(right(n));}
             default->throw new Skip();

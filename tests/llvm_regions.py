@@ -33,6 +33,8 @@ io.println(s); io.println(i)""")
     expected.extend([seed+sum(range(start,limit))*scale,limit])
 loops.append('i=0; x=2; while i<6 { if i<3 { x=x*2 } else { x=x+3 }; i++ }; io.println(x)')
 expected.append(25)
+loops.append('i=17; s=0; while i>0 { s=s+i%5; i-- }; io.println(s); io.println(i)')
+expected.extend([sum(i%5 for i in range(1,18)),0])
 program='\n'.join(loops)
 mixed="""func ident(x) { return x }
 func effect(x) { io.println(x); return x*2 }
