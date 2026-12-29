@@ -14,6 +14,12 @@ final class Arm64 {
     final Map<String,Object> constants = new LinkedHashMap<>();
     boolean halted;
     void emit(int instruction){code.add(instruction);}
+    // ADD Xd, Xbase, Xindex, LSL #3 for 8-byte slots. SP is not valid here.
+    void slotAddress(int dst,int base,int index){
+        if(base<0||base>=31||index<0||index>=31||dst<0||dst>=31)
+            throw new IllegalArgumentException("slot address requires general registers");
+        emit(0x8b000c00|(index<<16)|(base<<5)|dst);
+    }
     void saveFramePair(){emit(0xa9007bfd);} // STP X29,X30,[SP]
     void restoreFramePair(){emit(0xa8c17bfd);} // LDP X29,X30,[SP],#16
     void imm(int rd,long value){emit(0xd2800000 | ((int)(value&0xffff)<<5) | rd);for(int i=1;i<4;i++){int part=(int)((value>>>(16*i))&0xffff);if(part!=0)emit(0xf2800000 | (i<<21) | (part<<5) | rd);}}

@@ -74,7 +74,7 @@ final class GuardedLoop {
             int reg=take();
             body.add(()->{
                 if(!proven){a.ld(16,base,0);a.cmp(i,16);a.bc(RuntimeArm64.HS,retry);}
-                a.imm(16,8);a.madd(reg,i,16,base);
+                a.a.slotAddress(reg,base,i);
             });
             return reg;
         });
@@ -179,7 +179,12 @@ final class GuardedLoop {
             Value value=expr(r(s));
             // No load in the update may see the old value after a store.
             need(postfix||!containsIndex(r(last)));
-            store=()->{a.add(17,value.reg,value.reg);a.addi(17,17,1);a.st(17,addr,8);};
+            Long fixed=a.compactLiteral(r(s));
+            if(fixed!=null){
+                int encoded=take();
+                entry.add(()->a.imm(encoded,(fixed<<1)|1));
+                store=()->a.st(encoded,addr,8);
+            }else store=()->{a.add(17,value.reg,value.reg);a.addi(17,17,1);a.st(17,addr,8);};
         }
         need(pos==statements.size()-1);
         int update;

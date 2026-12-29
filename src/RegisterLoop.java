@@ -83,9 +83,8 @@ final class RegisterLoop {
             if(elements.containsKey(name))return elements.get(name);
             int r=take();
             body.add(()->{
-                a.imm(16,8);
-                if(delta<0){a.subi(17,i,-delta);a.madd(16,17,16,arr);}
-                else a.madd(16,i,16,arr);
+                if(delta<0){a.subi(17,i,-delta);a.a.slotAddress(16,arr,17);}
+                else a.a.slotAddress(16,arr,i);
                 a.ld(r,16,8*(1+Math.max(0,delta)));decode(r,retry);
             });
             Value element=new Value(r,MAX);
@@ -199,7 +198,7 @@ final class RegisterLoop {
         });
         a.label(head);body.forEach(Runnable::run);
         writes.forEach((name,v)->{
-            a.imm(16,8);a.madd(16,counter,16,arrays.get(name));encode(v.reg);a.st(17,16,8);
+            a.a.slotAddress(16,arrays.get(name),counter);encode(v.reg);a.st(17,16,8);
         });
         values.forEach((name,v)->{
             if(inputs.containsKey(name))a.mov(inputs.get(name),v.reg);
