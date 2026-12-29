@@ -1,0 +1,56 @@
+// Single-core virt. Only this EL1 supervisor holds timer and console access.
+class User {
+    private name=""
+    init(name) { this.name=name }
+    public func label() { return this.name }
+}
+
+class Terminal {
+    func send(value) { io.write([value]) }
+}
+
+class Task {
+    private slot=0
+    private owner=new User("")
+    private active=true
+    private fault=0
+    init(slot,owner) {
+        this.slot=slot
+        this.owner=owner
+    }
+    public func runnable() { return this.active }
+    public func ownerName() { return this.owner.label() }
+    public func exception() { return this.fault }
+    func dispatch(terminal,quantum) {
+        if this.active {
+            if this.slot==0 { reason=CPU.resumeA(quantum) }
+            else { reason=CPU.resumeB(quantum) }
+            if reason==4 { terminal.send(CPU.value()) }
+            if reason==3 { this.fault=CPU.value() }
+            if reason==0 or reason==3 { this.active=false }
+        }
+    }
+}
+
+io.println("EL1 supervisor")
+before=Timer.interrupts()
+Timer.wait(62500)
+if Timer.interrupts()>before {
+    io.println("timer ready")
+    local=new User("local")
+    guest=new User("guest")
+    console=new Terminal()
+    first=new Task(0,local)
+    second=new Task(1,guest)
+    io.println(first.ownerName())
+    io.println(second.ownerName())
+    while first.runnable() or second.runnable() {
+        first.dispatch(console,6250000)
+        second.dispatch(console,6250000)
+    }
+    io.println("")
+    io.println(first.exception())
+    io.println(second.exception())
+    io.println("idle")
+}
+while true { Timer.wait(62500000) }

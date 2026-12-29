@@ -1,0 +1,2 @@
+CPU.yield()
+io.print("B")
