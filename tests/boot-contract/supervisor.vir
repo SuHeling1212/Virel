@@ -1,0 +1,16 @@
+io.println(CPU.level())
+io.println(CPU.id())
+region=Memory.allocate(32,16)
+region.write(8,8,18446744073709551615)
+before=Timer.interrupts()
+Timer.wait(62500)
+io.println(Timer.interrupts()>before)
+i=0
+while i<3 {
+    io.println(CPU.resumeA(62500))
+    io.println(CPU.resumeB(10000000))
+    i++
+}
+io.println(region.read(8,8))
+region.destroy()
+io.println(region.exists())

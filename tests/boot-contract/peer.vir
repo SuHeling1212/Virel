@@ -1,0 +1,3 @@
+CPU.yield()
+CPU.yield()
+io.readKey()
