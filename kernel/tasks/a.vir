@@ -1,2 +1,0 @@
-CPU.yield()
-io.print("A")

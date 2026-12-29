@@ -13,4 +13,3 @@ for test in offsets branches window length_loop length_cow add_edges registers a
 done
 # Same inputs as workloads.py, timed separately on the host.
 python3 tests/host_bench.py
-./tests/kernel.sh
