@@ -447,9 +447,91 @@ final class RuntimeArm64 {
         branch("object_trap");
         for(int i=0;i<cases.size();i++){label(cases.get(i));stringLiteral(candidates.get(i).name,n);branch(done);}label(done);
     }
+    // User-defined methods keep precedence. Dispatch on the live instance's class.
+    static final Set<String> REFLECTION = Set.of("reflectFields","reflectTypes","reflectMethods","reflectGet","reflectSet");
+    boolean reflection(Klass k,Node n){
+        return REFLECTION.contains(n.value()) && !k.methods.containsKey(n.value()+"/"+(n.children().size()-1));
+    }
+    Ty reflectionType(Node n,List<Ty> args){
+        boolean write=n.value().equals("reflectSet");
+        boolean lookup=write||n.value().equals("reflectGet");
+        if(args.size()!=(lookup?3:1))throw error(n,"wrong reflection argument count");
+        if(!lookup)return arrayOf(Ty.STRING,n);
+        if(write)mutable(args.getFirst(),n);
+        checkKnown(args.get(1),Ty.STRING,n);
+        Ty t=args.get(2);
+        if(t==Ty.UNKNOWN)return Ty.UNKNOWN;
+        if(t!=Ty.INT&&t!=Ty.STRING&&t!=Ty.BOOL)throw error(n,"reflection requires a scalar value");
+        return write?Ty.BOOL:t;
+    }
+    Ty reflect(Node n,Ty receiver,Klass base){
+        List<Ty> args=new ArrayList<>(List.of(receiver));
+        alive(0);
+        push(0);
+        for(int i=1;i<n.children().size();i++){
+            args.add(expr(n.children().get(i)));
+            push(0);
+        }
+        Ty result=reflectionType(n,args);
+        int bytes=args.size()*16;
+        ld(9,31,bytes-16);
+        alive(9); // Argument evaluation may have destroyed the receiver.
+        String done=fresh("reflection_done");
+        for(Klass k:descendants(base)){
+            String next=fresh("reflection_class");
+            ld(10,9,8);imm(11,k.id);cmp(10,11);bc(NE,next);
+            if(args.size()==1)reflectNames(n,k,receiver);
+            else reflectScalar(n,k,args.get(2));
+            branch(done);
+            label(next);
+        }
+        branch("object_trap");
+        label(done);
+        addi(31,31,bytes);
+        return result;
+    }
+    void reflectNames(Node n,Klass k,Ty receiver){
+        List<String> names=new ArrayList<>();
+        if(!n.value().equals("reflectMethods")){
+            boolean types=n.value().equals("reflectTypes");
+            for(Field f:k.fields.values())if(f.exported)names.add(types?declaredTypeName(f.type):f.name);
+        }else{
+            for(var entry:k.methods.entrySet()){
+                Method m=entry.getValue();
+                if(m.exported&&!m.name.equals("init")&&(m.explicitPublic||accessOf(receiver)!=Access.READ))
+                    names.add(entry.getKey());
+            }
+        }
+        imm(0,names.size());call("alloc_array");push(0);
+        for(int i=0;i<names.size();i++){
+            stringLiteral(names.get(i),n);
+            ld(1,31,0);imm(2,i);imm(3,8);madd(1,2,3,1);st(0,1,8);
+        }
+        pop(0);
+    }
+    void reflectScalar(Node n,Klass k,Ty type){
+        boolean write=n.value().equals("reflectSet");
+        String done=fresh("field_done");
+        // Stack holds value/default, field name and receiver, in that order.
+        for(Field f:k.fields.values()){
+            if(!f.exported||f.type!=type)continue;
+            String next=fresh("field_next");
+            stringLiteral(f.name,n);ld(1,31,16);call("array_equal");
+            zeroCmp(0);bc(EQ,next);
+            ld(9,31,32);
+            if(write){ld(10,31,0);st(10,9,f.offset);imm(0,1);}
+            else ld(0,9,f.offset);
+            branch(done);
+            label(next);
+        }
+        if(write)imm(0,0);
+        else ld(0,31,0);
+        label(done);
+    }
     Ty invokeMethod(Node n){
         int count=n.children().size()-1;Ty receiver=expr(n.children().get(0));if(capability(receiver))return capMethod(n,receiver);Klass k=klass(receiver,n);
-            if(Set.of("readOnly","writable").contains(n.value()))return view(receiver,n);
+        if(reflection(k,n))return reflect(n,receiver,k);
+        if(Set.of("readOnly","writable").contains(n.value()))return view(receiver,n);
             if(n.value().equals("destroy")&&accessOf(receiver)!=Access.OWNER)throw error(n,"owner required for destroy");
         if(Set.of("destroy","exists","type").contains(n.value())){
             if(count!=0)throw error(n,"object lifecycle method takes no arguments");
@@ -1042,8 +1124,11 @@ final class RuntimeArm64 {
     }
     void coreTypeName(Ty t,Node n){
         if(t.klass!=null){dispatchType(t.klass,n);return;}
-        String name=t==Ty.INT?"number":t==Ty.BOOL?"boolean":t==Ty.STRING?"string":t.element!=null?"array":t.mapValue!=null?"map":t.functionKey!=null?"function":t.label;
-        stringLiteral(name,n);
+        stringLiteral(declaredTypeName(t),n);
+    }
+    String declaredTypeName(Ty t){
+        if(t.klass!=null)return t.klass.name;
+        return t==Ty.INT?"number":t==Ty.BOOL?"boolean":t==Ty.STRING?"string":t.element!=null?"array":t.mapValue!=null?"map":t.functionKey!=null?"function":t.label;
     }
     Ty coreCall(Node n,String name){
         if(n.children().size()-1!=LibSignatures.CORE_BUILTINS.get(name))throw error(n,"wrong argument count for "+name);
@@ -1316,6 +1401,7 @@ final class RuntimeArm64 {
             Ty recv=expression(n.children().get(0));List<Ty> args=new ArrayList<>();args.add(recv);
             for(int i=1;i<n.children().size();i++)args.add(expression(n.children().get(i)));
             if(recv==Ty.UNKNOWN)return Ty.UNKNOWN;if(capability(recv))return capMethodType(n,recv,args.subList(1,args.size()));Klass k=klass(recv,n);int count=args.size()-1;
+            if(reflection(k,n))return reflectionType(n,args);
             if(Set.of("readOnly","writable").contains(n.value()))return view(recv,n);
             if(n.value().equals("destroy")&&accessOf(recv)!=Access.OWNER)throw error(n,"owner required for destroy");
             if(Set.of("destroy","exists","type").contains(n.value())){

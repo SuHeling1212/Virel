@@ -285,3 +285,28 @@ Timer.waitDevice(ticks) 需要 timer,uart0 与 MMU。阻塞等待并确认中断
 普通类实例可通过 x.readOnly() 或 x.writable() 取得同一实例的受限视图。这两个方法名保留。新建实例及原有普通引用保留完整访问。只读视图可以读取公开字段并调用显式 public 方法，包括有副作用的操作。可写视图还可以写公开字段和调用无修饰方法。private 方法仅允许声明类内通过 this 直接调用，子类不得降低可见性。只有完整引用可直接销毁实例。
 
 方法体在对象自身权限下执行。视图返回的普通对象、字段和嵌套集合中的对象继续受限。拒绝通过受限视图直接导出硬件、内存能力或函数引用。视图不能升级，赋值时不同访问级别不可混用。这里的约束来自编译期类型系统，未实现跨用户身份检查。模块导出规则与构造函数规则保持原样。
+
+## V13 普通类的运行时反射（第一阶段）
+
+通过基类引用也能检查实际派生实例。以下接口用于具有相应访问视图的普通类实例。已有同名同参数数量的用户方法优先。
+
+| 调用 | 返回值 |
+|---|---|
+| x.reflectFields() | 按布局顺序排列的公开字段名数组，基类在前 |
+| x.reflectTypes() | 同序的声明类型名称数组，集合显示 array 或 map |
+| x.reflectMethods() | 当前视图可调用的公开实例方法签名（名称/参数数目），不含构造和生命周期方法 |
+| x.reflectGet(name, fallback) | 返回与默认值同类型的公开标量，字段不可用时返回默认值 |
+| x.reflectSet(name, value) | 写入同类型公开标量，成功返回 true，字段不可用时返回 false |
+
+```text
+class Settings { fontSize=16; private revision=0 }
+settings=new Settings()
+editor=settings.writable()
+key=editor.reflectFields()[0]
+assert(editor.reflectSet(key,18))
+io.println(settings.readOnly().reflectGet(key,0))
+```
+
+标量限 number、boolean 和 string。默认值实参总会求值。私有、缺失和类型不匹配的字段采用相同的失败行为。只读视图写入在编译时拒绝。空引用或销毁后的访问触发运行时错误。字段类型信息不授予访问嵌套对象的权限。
+
+当前按调用点生成类型分派和名称比较，未实现共享描述表、任意对象动态赋值、按名调用、跨进程授权或更新通知。频繁刷新时应避免逐帧重新枚举。
