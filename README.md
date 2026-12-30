@@ -118,3 +118,6 @@ QEMU 测试记录模拟计时器的 ticks，宿主机测试记录纳秒。两组
 - [测试程序](tests/fixtures/)包含可编译的[模块](tests/fixtures/modules/kernel.vir)、[对象](tests/fixtures/objects/kernel.vir)和[任意精度数值](tests/fixtures/numbers/wide.vir)用例。
 - [编译器源码](src/)与[标准库及运行时](stdlib/)分别维护编译流程和目标程序所需的实现。
 - [开发路线](docs/roadmap.zh-CN.md) · [ARM64 性能记录](docs/performance-arm64.zh-CN.md) · [构建与供应链](docs/supply-chain.md)
+
+### 独立 EL0 应用
+`./virelc --target arm64-el0 app.vir -o app.bin` 生成供 VeyraOS 加载的平坦 AArch64 用户代码。入口虚拟地址 0x80000000，最大 2 MiB，使用与 --task-a 相同的运行时。该命令不需要内核源码，也不链接本机库。

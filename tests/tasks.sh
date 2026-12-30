@@ -130,3 +130,12 @@ run_image "$t/main" '6\n12\n-1\ntrue\nfalse\n4\n55'
 echo 'class Box { v=12 }; class Store { func publish(path,x) { assert(path=="Docs.Box"); return x } }; space=new Store(); a=new Box() at space.Docs.Box; io.println(a.v)' >"$t/store.vir"
 build "$t/store.vir" "$d/a.vir" "$d/b.vir"
 run_image "$t/main" '12'
+./virelc --target arm64-virt-runtime "$t/store.vir" -o "$t/main" --mmu on --allow-hardware timer --opt-level 2 --task-a "$d/a.vir"
+./virelc --target arm64-el0 "$d/a.vir" -o "$t/user.bin"
+test -s "$t/user.bin"
+python3 - "$t/main" "$t/user.bin" <<'PY'
+import sys
+from pathlib import Path
+kernel,code=[Path(p).read_bytes() for p in sys.argv[1:]]
+assert code in kernel
+PY

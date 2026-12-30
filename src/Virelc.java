@@ -24,6 +24,13 @@ public final class Virelc {
     }
     static void usage(){System.err.println("Usage: virelc --incremental entry.vir -o output.elf; virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf> [--heap-bytes N] [--allow-hardware uart0,counter,timer] [--opt-level 0..3] [--opt-budget N] [--impact-report path] [--impact-budget N] [--native-object trusted.o] [--mmu on|off] [--mmu-probe guard|code-write|unmapped|heap-execute]; virelc --self-test");}
     public static void main(String[] args)throws Exception{
+        if(args.length==5 && args[0].equals("--target") && args[1].equals("arm64-el0") && args[3].equals("-o")){
+            Path src=Path.of(args[2]);
+            byte[] code=new RuntimeArm64(1<<21,Set.of(),2,100000,true).image(new Modules(src).link(src));
+            if(code.length>(1<<21))throw new IOException("EL0 image exceeds 2 MiB");
+            Files.write(Path.of(args[4]),code);
+            return;
+        }
         if(args.length==4 && args[0].equals("--incremental") && args[2].equals("-o")){
             new Incremental().run(Path.of(args[1]),Path.of(args[3]));
             return;

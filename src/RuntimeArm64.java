@@ -1694,7 +1694,7 @@ final class RuntimeArm64 {
         if(tasks!=null)tasks.map(this,nx);if(timer())new TimerIRQ(this).map(PT_STACK+4096,nx);
         tableEntry(PT_UART,(int)((Arm64.UART>>12)&511),Arm64.UART|nx|0x403);
         // QEMU virt VirtIO transports. Device, EL1 only, execute never.
-        if(nativeObject!=null&&nativeObject.exports.containsKey("native.diskInit"))
+        if(nativeObject!=null&&nativeObject.exports.containsKey("native.diskInit")&&!nativeObject.exports.containsKey("native.boardInit"))
             tableEntry(PT_LOW,80,0x0a000000L|nx|0x401);
         for(int i=0;i<5;i++)tableEntry(PT_RAM,i,0x40000000L+0x200000L*i|rx);
         tableEntry(PT_RAM,7,PT_STACK|3);
