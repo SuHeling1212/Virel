@@ -123,3 +123,10 @@ echo 'a=CPU.create(); io.println(CPU.resume(a,10000000)); io.println(CPU.value()
 build "$t/sys.vir" "$t/request.vir" "$d/b.vir"
 run_image "$t/main" '5\n18446744073709551615\n2'
 if build "$t/request.vir" "$d/a.vir" "$d/b.vir"; then exit 1; fi
+echo 'io.print(CPU.invoke(12))' >"$t/ask.vir"
+echo 'a=CPU.create(); io.println(CPU.resume(a,10000000)); io.println(CPU.value()); io.println(CPU.resume(a,10000000)); io.println(CPU.reply(a,7)); io.println(CPU.reply(a,8)); io.println(CPU.resume(a,10000000)); io.println(CPU.value())' >"$t/respond.vir"
+build "$t/respond.vir" "$t/ask.vir" "$d/b.vir"
+run_image "$t/main" '6\n12\n-1\ntrue\nfalse\n4\n55'
+echo 'class Box { v=12 }; class Store { func publish(path,x) { assert(path=="Docs.Box"); return x } }; space=new Store(); a=new Box() at space.Docs.Box; io.println(a.v)' >"$t/store.vir"
+build "$t/store.vir" "$d/a.vir" "$d/b.vir"
+run_image "$t/main" '12'

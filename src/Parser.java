@@ -47,7 +47,16 @@ final class Parser {
         else if(t.kind()==Kind.STRING)a=n("string",t.text(),t);
         else if(t.text().equals("true")||t.text().equals("false"))a=n("boolean",t.text(),t);
         else if(t.text().equals("null"))a=n("null","",t);
-        else if(t.text().equals("new")){String c=id().text();while(match("."))c+="."+id().text();List<Node> args=arguments();a=list("new",c,t,args);}
+        else if(t.text().equals("new")){String c=id().text();while(match("."))c+="."+id().text();List<Node> args=arguments();a=list("new",c,t,args);
+            // Contextual at. A store implements publish(path, instance).
+            if(match("at")){
+                Tok root=id();need(".");
+                String path=id().text();
+                while(match("."))path+="."+id().text();
+                Node store=n("name",root.text(),root);
+                a=n("call","",root,n("member","publish",root,store),n("string",path,root),a);
+            }
+        }
         else if(Set.of("-","+","!","not","~","#","++","--").contains(t.text())){Node b=expr(11);if(t.text().equals("++")||t.text().equals("--"))lvalue(b);return n("unary",t.text(),t,b);}
         else if(t.text().equals("(")){nl();a=expr(0);nl();need(")");}
         else if(t.text().equals("[")){List<Node> args=new ArrayList<>();nl();if(!is("]")){do{nl();if(is("]"))break;args.add(expr(0));nl();}while(match(","));}need("]");a=list("array","",t,args);}

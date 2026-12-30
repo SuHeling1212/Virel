@@ -588,7 +588,7 @@ final class RuntimeArm64 {
             if(tasks==null||count!=Pages.arity(name))throw error(n,"page operation requires tasks and correct arity");
             return;
         }
-        if(name.equals("CPU.request")){
+        if(name.equals("CPU.request")||name.equals("CPU.invoke")){
             if(!user||count!=1)throw error(n,"CPU.request requires one EL0 argument");
             return;
         }
@@ -606,8 +606,8 @@ final class RuntimeArm64 {
             if(tasks==null||count!=0||name.endsWith("B")&&tasks.code[1]==null)throw error(n,"missing task or unexpected argument");
             return;
         }
-        if(Set.of("CPU.create","CPU.resume","CPU.release").contains(name)){
-            int expected=name.equals("CPU.create")?0:name.equals("CPU.resume")?2:1;
+        if(Set.of("CPU.create","CPU.resume","CPU.release","CPU.reply").contains(name)){
+            int expected=name.equals("CPU.create")?0:(name.equals("CPU.resume")||name.equals("CPU.reply"))?2:1;
             if(tasks==null||count!=expected)throw error(n,"missing task template or wrong arity");
             return;
         }
@@ -653,11 +653,11 @@ final class RuntimeArm64 {
             for(Ty t:args)checkKnown(t,Ty.INT,n);
             return name.equals("Shared.store")||name.equals("Shared.fence")?Ty.VOID:Ty.INT;
         }
-        if(name.equals("CPU.request")){checkKnown(args.getFirst(),Ty.INT,n);return Ty.VOID;}
+        if(name.equals("CPU.request")||name.equals("CPU.invoke")){checkKnown(args.getFirst(),Ty.INT,n);return name.equals("CPU.invoke")?Ty.INT:Ty.VOID;}
         if(name.startsWith("CPU.map")||name.startsWith("CPU.unmap")||name.equals("CPU.yield"))return Ty.VOID;
-        if(name.equals("CPU.release")||name.equals("CPU.resume")){
+        if(name.equals("CPU.reply")||name.equals("CPU.release")||name.equals("CPU.resume")){
             for(Ty t:args)checkKnown(t,Ty.INT,n);
-            return name.equals("CPU.release")?Ty.BOOL:Ty.INT;
+            return name.equals("CPU.resume")?Ty.INT:Ty.BOOL;
         }
         if(name.startsWith("CPU.resume"))checkKnown(args.getFirst(),Ty.INT,n);
         if(name.equals("Memory.sizeOf"))checkKnown(args.get(0),Ty.MEMORY,n);
@@ -679,11 +679,12 @@ final class RuntimeArm64 {
             case "Timer.interrupts"->{imm(1,TimerIRQ.COUNT);ld(0,1,0);call("cap_uencode");}
             case "CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB"->tasks.bind(this,name);
             case "Shared.load","Shared.store","Shared.fetchAdd","Shared.fence"->UserContext.shared(this,name);
+            case "CPU.invoke"->{call("cap_u64");emit(0xd4000081);call("cap_uencode");}
             case "CPU.request"->{call("cap_u64");emit(0xd4000061);} // SVC #3
             case "CPU.yield"->emit(0xd4000041);
             case "CPU.value"->{imm(1,UserContext.VALUE);ld(0,1,0);call("cap_uencode");}
             case "Pages.allocate","Pages.free","Pages.map","Pages.unmap"->Pages.emit(this,name);
-            case "CPU.create","CPU.resume","CPU.release"->tasks.dispatch(this,name);
+            case "CPU.create","CPU.resume","CPU.release","CPU.reply"->tasks.dispatch(this,name);
             case "CPU.resumeA","CPU.resumeB"->{call(name.endsWith("A")?"enter0":"enter1");call("num_encode");}
             case "CPU.level"->{emit(0xd5384240);imm(1,4);udiv(0,0,1);call("num_encode");}
             case "CPU.id"->{emit(0xd53800a0);imm(1,255);andReg(0,0,1);call("num_encode");}
@@ -1692,6 +1693,9 @@ final class RuntimeArm64 {
         long nx=(1L<<53)|(1L<<54),normal=0x704L,rx=normal|0x80L|(1L<<54)|1,rw=normal|nx|1;
         if(tasks!=null)tasks.map(this,nx);if(timer())new TimerIRQ(this).map(PT_STACK+4096,nx);
         tableEntry(PT_UART,(int)((Arm64.UART>>12)&511),Arm64.UART|nx|0x403);
+        // QEMU virt VirtIO transports. Device, EL1 only, execute never.
+        if(nativeObject!=null&&nativeObject.exports.containsKey("native.diskInit"))
+            tableEntry(PT_LOW,80,0x0a000000L|nx|0x401);
         for(int i=0;i<5;i++)tableEntry(PT_RAM,i,0x40000000L+0x200000L*i|rx);
         tableEntry(PT_RAM,7,PT_STACK|3);
         imm(9,PT_STACK+256*8);imm(10,STACK_BOTTOM|rw|2);imm(11,PT_STACK+4096);imm(12,4096);

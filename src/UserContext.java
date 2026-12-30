@@ -107,12 +107,17 @@ final class UserContext {
                 a.tableEntry(context(i),31,0x805fffd0L);
                 a.imm(5,VALUE+8);a.ld(0,5,0);a.addi(0,0,2);
                 a.zeroCmp(0);a.bc(RuntimeArm64.MI,"trap");
-                a.st(0,5,0);a.addi(0,0,1);a.st(0,3,296);
+                a.st(0,5,0);a.addi(0,0,1);a.st(0,3,296);a.st(31,3,304);
             }else{
                 a.zeroCmp(4);a.bc(RuntimeArm64.EQ,next);
                 a.cmp(0,4);a.bc(RuntimeArm64.NE,next);
                 if(op.equals("CPU.release")){a.st(31,3,296);a.imm(0,1);}
-                else{a.mov(0,1);a.call("enter"+i);a.call("num_encode");}
+                else if(op.equals("CPU.reply")){
+                    a.ld(4,3,304);a.zeroCmp(4);a.bc(RuntimeArm64.EQ,next);
+                    a.push(3);a.mov(0,1);a.call("cap_u64");a.pop(3);
+                    a.st(0,3,0);a.st(31,3,304);a.imm(0,1);
+                }
+                else{a.ld(4,3,304);a.zeroCmp(4);a.bc(RuntimeArm64.NE,next);a.mov(0,1);a.call("enter"+i);a.call("num_encode");}
             }
             a.branch(end);a.label(next);
         }
@@ -159,7 +164,9 @@ final class UserContext {
         a.imm(2,65535);a.andReg(0,0,2);a.imm(1,0);
         a.zeroCmp(0);a.bc(RuntimeArm64.EQ,"terminal");
         a.imm(2,2);a.cmp(0,2);a.bc(RuntimeArm64.EQ,"report");
-        a.imm(2,3);a.cmp(0,2);a.bc(RuntimeArm64.NE,"byte_event");
+        a.imm(2,4);a.cmp(0,2);a.bc(RuntimeArm64.NE,"request_event");
+        a.st(2,30,304);a.imm(0,6);a.ld(1,30,0);a.branch("report");
+        a.label("request_event");a.imm(2,3);a.cmp(0,2);a.bc(RuntimeArm64.NE,"byte_event");
         a.imm(0,5);a.ld(1,30,0);a.branch("report");
         a.label("byte_event");a.imm(0,4);a.ld(1,30,0);a.imm(2,255);a.andReg(1,1,2);a.branch("report");
         a.label("task_fault");a.imm(0,3);

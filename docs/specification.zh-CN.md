@@ -314,3 +314,7 @@ io.println(settings.readOnly().reflectGet(key,0))
 ### V13–V15 嵌套检查与 EL0 请求
 reflectGet 也支持以相同声明类型的类实例、数组、Map 作为默认值读取对应字段，结果继续受接收者的访问视图限制。reflectSet 仍仅接受标量。
 EL0 的 CPU.request(n) 以 SVC #3 交付一个受检无符号 64 位整数，CPU.resume 返回事件 5，EL1 用 CPU.value() 读取。再次调度从下一条指令继续。发送者身份由调度器绑定，消息无权指定身份。授权表、撤销和消息队列由独立内核维护。
+
+### VeyraOS 运行接口
+动态 EL0 上下文通过 CPU.invoke(op) 发出 SVC 4，事件 6 携带一个无符号 64 位操作码。EL1 用 CPU.reply(context,value) 回复一次，再恢复执行。未回复时 CPU.resume 返回 -1。仅动态上下文支持回复。
+new Record() at Workspace.Docs.Note 调用 Workspace.publish("Docs.Note",new Record())。路径段为静态标识符，存储对象负责冲突、权限、提交与恢复；普通自定义 publish 不自动获得磁盘能力。可信原生 diskInit 导出使 virt 目标映射 EL1 专用 VirtIO MMIO 块。
