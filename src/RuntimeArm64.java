@@ -461,6 +461,8 @@ final class RuntimeArm64 {
         checkKnown(args.get(1),Ty.STRING,n);
         Ty t=args.get(2);
         if(t==Ty.UNKNOWN)return Ty.UNKNOWN;
+        if(!write&&(t.klass!=null||t.element!=null||t.mapValue!=null))
+            return restrict(t,accessOf(args.getFirst()),n);
         if(t!=Ty.INT&&t!=Ty.STRING&&t!=Ty.BOOL)throw error(n,"reflection requires a scalar value");
         return write?Ty.BOOL:t;
     }
@@ -586,6 +588,10 @@ final class RuntimeArm64 {
             if(tasks==null||count!=Pages.arity(name))throw error(n,"page operation requires tasks and correct arity");
             return;
         }
+        if(name.equals("CPU.request")){
+            if(!user||count!=1)throw error(n,"CPU.request requires one EL0 argument");
+            return;
+        }
         if(name.equals("CPU.yield")){
             if(!user||count!=0)throw error(n,"CPU.yield() requires an EL0 task");
             return;
@@ -647,6 +653,7 @@ final class RuntimeArm64 {
             for(Ty t:args)checkKnown(t,Ty.INT,n);
             return name.equals("Shared.store")||name.equals("Shared.fence")?Ty.VOID:Ty.INT;
         }
+        if(name.equals("CPU.request")){checkKnown(args.getFirst(),Ty.INT,n);return Ty.VOID;}
         if(name.startsWith("CPU.map")||name.startsWith("CPU.unmap")||name.equals("CPU.yield"))return Ty.VOID;
         if(name.equals("CPU.release")||name.equals("CPU.resume")){
             for(Ty t:args)checkKnown(t,Ty.INT,n);
@@ -672,6 +679,7 @@ final class RuntimeArm64 {
             case "Timer.interrupts"->{imm(1,TimerIRQ.COUNT);ld(0,1,0);call("cap_uencode");}
             case "CPU.mapA","CPU.mapB","CPU.unmapA","CPU.unmapB"->tasks.bind(this,name);
             case "Shared.load","Shared.store","Shared.fetchAdd","Shared.fence"->UserContext.shared(this,name);
+            case "CPU.request"->{call("cap_u64");emit(0xd4000061);} // SVC #3
             case "CPU.yield"->emit(0xd4000041);
             case "CPU.value"->{imm(1,UserContext.VALUE);ld(0,1,0);call("cap_uencode");}
             case "Pages.allocate","Pages.free","Pages.map","Pages.unmap"->Pages.emit(this,name);

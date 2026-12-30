@@ -118,3 +118,8 @@ VIREL_CPUS=2 run_image "$t/smp" 'true\n20000'
 VIREL_CPUS=2 run_image "$t/smp" 'true\n20000'
 build "$d/objects.vir" "$d/a.vir" "$d/b.vir"
 run_image "$t/main" 'true\ntrue\n2\ntrue\ntrue\ntrue\nfalse'
+echo 'CPU.request(18446744073709551615); CPU.yield()' >"$t/request.vir"
+echo 'a=CPU.create(); io.println(CPU.resume(a,10000000)); io.println(CPU.value()); io.println(CPU.resume(a,10000000))' >"$t/sys.vir"
+build "$t/sys.vir" "$t/request.vir" "$d/b.vir"
+run_image "$t/main" '5\n18446744073709551615\n2'
+if build "$t/request.vir" "$d/a.vir" "$d/b.vir"; then exit 1; fi

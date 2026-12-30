@@ -18,6 +18,8 @@ class Person extends Record {
     name="苏"
     active=false
 }
+class Box { item=new Person(); items=[new Person()] }
+box=new Box().readOnly()
 p=new Person()
 b=new Record()
 b=p
@@ -32,6 +34,8 @@ assert(fields(r)==["value","name","active"])
 assert(r.reflectTypes()==["number","string","boolean"])
 assert(r.reflectMethods()==["show/0"])
 assert(w.reflectMethods()==["show/0","change/1"])
+assert(box.reflectGet("item",new Person()).name=="苏")
+assert(box.reflectGet("items",[new Person()])[0].value==1)
 key=fields(r)[1]
 assert(read(r,key)=="苏")
 assert(write(w,key,"鹤凌"))
@@ -53,6 +57,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for level in range(4):
         assert guest(program,8192,1,level)==[299]
         for expr, why in [('r.reflectSet("value",2)',"read-only"),
+                          ('box.reflectGet("item",new Person()).change(5)',"write access"),
                           ('w.reflectSet("value",p)',"scalar"),
                           ('r.reflectFields(1)',"argument count")]:
             src.write_text(base+expr+"\n")

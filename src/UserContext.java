@@ -159,7 +159,9 @@ final class UserContext {
         a.imm(2,65535);a.andReg(0,0,2);a.imm(1,0);
         a.zeroCmp(0);a.bc(RuntimeArm64.EQ,"terminal");
         a.imm(2,2);a.cmp(0,2);a.bc(RuntimeArm64.EQ,"report");
-        a.imm(0,4);a.ld(1,30,0);a.imm(2,255);a.andReg(1,1,2);a.branch("report");
+        a.imm(2,3);a.cmp(0,2);a.bc(RuntimeArm64.NE,"byte_event");
+        a.imm(0,5);a.ld(1,30,0);a.branch("report");
+        a.label("byte_event");a.imm(0,4);a.ld(1,30,0);a.imm(2,255);a.andReg(1,1,2);a.branch("report");
         a.label("task_fault");a.imm(0,3);
         a.label("terminal");a.imm(2,1);a.st(2,30,288);a.st(0,30,272);a.st(1,30,280);
         a.label("finished");a.ld(0,30,272);a.ld(1,30,280);
