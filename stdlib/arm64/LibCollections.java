@@ -113,7 +113,7 @@ final class LibCollections {
         rt.ret();
         rt.label("memory_trap");
         rt.text("Virel trap: collection bounds or heap capacity violation\r\n");
-        rt.branch("halt");
+        if(rt.elasticHeap)rt.emit(0xd4200000); else rt.branch("halt");
     }
     // Native equality and representation specialize by static element shape.
     static RuntimeArm64.Ty childType(RuntimeArm64 rt, RuntimeArm64.Ty t) {

@@ -120,4 +120,4 @@ QEMU 测试记录模拟计时器的 ticks，宿主机测试记录纳秒。两组
 - [开发路线](docs/roadmap.zh-CN.md) · [ARM64 性能记录](docs/performance-arm64.zh-CN.md) · [构建与供应链](docs/supply-chain.md)
 
 ### 独立 EL0 应用
-`./virelc --target arm64-el0 app.vir -o app.bin` 生成供 VeyraOS 加载的平坦 AArch64 用户代码。入口虚拟地址 0x80000000，最大 2 MiB，使用与 --task-a 相同的运行时。该命令不需要内核源码，也不链接本机库。
+`./virelc --target arm64-el0 app.vir -o app.bin` 生成供 VeyraOS 加载的平坦 AArch64 用户代码。入口虚拟地址 0x80000000，最大 2 MiB，使用 VeyraOS 动态堆 ABI，要求内核提供 0x88000000 起始映射和 CPU.invoke(66..73)。初始堆为 2 MiB，空闲块复用和 GC 后仍不足时按 2 MiB 扩展，最多 16 MiB。嵌入式 --task-a 保留固定堆。旧内核可在输出路径后加 --heap-mode fixed，生成兼容原固定堆布局的镜像。该命令不需要内核源码，也不链接本机库。

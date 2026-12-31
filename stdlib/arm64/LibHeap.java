@@ -132,7 +132,8 @@ final class LibHeap {
         rt.imm(3, 8);
         rt.madd(4, 0, 3, 28);
         rt.addi(4, 4, 24);
-        rt.imm(5, rt.heapEnd);
+        if(rt.elasticHeap){rt.imm(5,rt.bitmapEnd);rt.ld(5,5,8);}
+        else rt.imm(5, rt.heapEnd);
         rt.cmp(4, 5);
         rt.bc(RuntimeArm64.HI, "reuse_"+layout.name);
         rt.sub(3, 4, 28);
@@ -191,6 +192,28 @@ final class LibHeap {
         rt.imm(5, rt.heapEnd);
         rt.cmp(4, 5);
         rt.bc(RuntimeArm64.HI, "memory_trap");
+        if(rt.elasticHeap){
+            // Both reuse and collection have failed. Request all missing blocks
+            // together, before publishing any new object header or bump pointer.
+            rt.imm(3,rt.bitmapEnd);
+            rt.ld(5,3,8);
+            rt.cmp(4,5);
+            rt.bc(RuntimeArm64.LS,"heap_ready");
+            rt.imm(5,rt.HEAP_START+1);
+            rt.sub(0,4,5);
+            rt.imm(5,1<<21);
+            rt.udiv(0,0,5);
+            rt.addi(0,0,66);
+            rt.emit(0xd4000081); // SVC 4 returns total committed blocks or zero
+            rt.zeroCmp(0);
+            rt.bc(RuntimeArm64.EQ,"memory_trap");
+            rt.imm(6,rt.HEAP_START);
+            rt.madd(5,0,5,6);
+            rt.cmp(4,5);
+            rt.bc(RuntimeArm64.HI,"memory_trap");
+            rt.st(5,3,8);
+            rt.label("heap_ready");
+        }
         rt.mov(0, 28);
         rt.mov(28, 4);
         rt.st(26, 0, 0);

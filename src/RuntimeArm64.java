@@ -11,6 +11,7 @@ final class RuntimeArm64 {
 
 
     final long heapEnd,bitmapEnd;
+    final boolean elasticHeap;
     final Set<String> hardware;
     NativeObject nativeObject;
     boolean timer(){return hardware.contains("timer");}
@@ -78,8 +79,11 @@ final class RuntimeArm64 {
         this.user=user;this.worker=worker;
         STACK_TOP=worker?0x43400000L:user?0x80600000L:0x41000000L;STACK_BOTTOM=STACK_TOP-0x100000;
         HANDLER=STACK_TOP-48;LINE_CR_PENDING=STACK_TOP-8;
-        HEAP_START=worker?STACK_TOP:user?STACK_TOP:0x42000000L;HEAP_END=worker?0x43600000L:user?0x80800000L:0x43000000L;
-        BITMAP_START=HEAP_END;MARK_START=worker?0x43800000L:user?0x80a00000L:0x44000000L;MARK_END=MARK_START+0x800000;
+        // Embedded UserContext images keep their original fixed 2 MiB ABI.
+        elasticHeap=user&&bytes>(1<<21);
+        HEAP_START=elasticHeap?0x88000000L:(worker||user?STACK_TOP:0x42000000L);
+        HEAP_END=elasticHeap?0x89000000L:worker?0x43600000L:user?0x80800000L:0x43000000L;
+        BITMAP_START=elasticHeap?0x80800000L:HEAP_END;MARK_START=worker?0x43800000L:user?0x80a00000L:0x44000000L;MARK_END=MARK_START+0x800000;
         this.hardware=Set.copyOf(hardware);this.optLevel=optBudget==0?0:optLevel;this.optBudget=optBudget;
         if(bytes<1024||bytes>HEAP_END-HEAP_START||bytes%8!=0)throw new IllegalArgumentException("heap budget must be 1024..16777216 bytes, divisible by 8");
         heapEnd=HEAP_START+bytes;bitmapEnd=BITMAP_START+((bytes+511)/512)*8;
@@ -1554,7 +1558,9 @@ final class RuntimeArm64 {
         ld(3,29,flag);zeroCmp(3);bc(EQ,copy);
         ld(4,0,0);imm(5,8);madd(6,4,5,0);addi(6,6,8);
         cmp(6,28);bc(NE,copy);
-        imm(7,heapEnd-bytes);cmp(28,7);bc(HI,copy);
+        if(elasticHeap){imm(7,bitmapEnd);ld(7,7,8);subi(7,7,bytes);}
+        else imm(7,heapEnd-bytes);
+        cmp(28,7);bc(HI,copy);
         for(int i=0;i<cps.length;i++){imm(3,cps[i]);st(3,28,i*8);}
         addi(28,28,bytes);addi(4,4,cps.length);st(4,0,0);
         subi(6,0,16);sub(7,28,6);st(7,6,0);branch(done);
@@ -1760,7 +1766,9 @@ final class RuntimeArm64 {
         for(Function f:functions.values())shapeCheck(f.node.children().get(f.node.children().size()-1));
         infer(program);
         if(mmuEnabled)mmuVectors();
-        imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);imm(3,bitmapEnd);st(31,3,0);if(!user&&!worker)VirtBoard.console(a);
+        imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);imm(3,bitmapEnd);st(31,3,0);
+        if(elasticHeap){imm(4,HEAP_START+(1<<21));st(4,3,8);}
+        if(!user&&!worker)VirtBoard.console(a);
         if(timer()&&!mmuEnabled)throw error(program,"timer requires --mmu on");
         if(mmuEnabled){call("mmu_enable");if(neon)new NeonLoop(this).enable();mmuProbe();if(timer())call("irq_init");}
         reset(null);prologue();for(Node raw:program.children()){Node n=raw.tag().equals("visibility")?raw.children().get(0):raw;if(!Set.of("func","const","class").contains(n.tag()))statement(n);}finishFrame();branch("halt");for(Unit u:units.values())function(u);runtime();if(nativeObject!=null)nativeObject.emit(this);resolve();if(a.code.size()*4L>0x800000)throw new IllegalStateException("program overlaps reserved stack");ByteBuffer b=ByteBuffer.allocate(a.code.size()*4).order(ByteOrder.LITTLE_ENDIAN);a.code.forEach(b::putInt);return b.array();

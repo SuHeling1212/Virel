@@ -132,10 +132,11 @@ build "$t/store.vir" "$d/a.vir" "$d/b.vir"
 run_image "$t/main" '12'
 ./virelc --target arm64-virt-runtime "$t/store.vir" -o "$t/main" --mmu on --allow-hardware timer --opt-level 2 --task-a "$d/a.vir"
 ./virelc --target arm64-el0 "$d/a.vir" -o "$t/user.bin"
+./virelc --target arm64-el0 "$d/a.vir" -o "$t/fixed.bin" --heap-mode fixed
 test -s "$t/user.bin"
-python3 - "$t/main" "$t/user.bin" <<'PY'
+python3 - "$t/main" "$t/fixed.bin" "$t/user.bin" <<'PY'
 import sys
 from pathlib import Path
-kernel,code=[Path(p).read_bytes() for p in sys.argv[1:]]
-assert code in kernel
+kernel,code,elastic=[Path(p).read_bytes() for p in sys.argv[1:]]
+assert code in kernel and 0 < len(elastic) <= 2**21 and elastic != code
 PY
