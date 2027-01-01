@@ -29,7 +29,7 @@ public final class Virelc {
             boolean fixed=args.length==7;
             if(fixed && (!args[5].equals("--heap-mode") || !args[6].equals("fixed")))
                 throw new Diagnostic(1,1,"expected --heap-mode fixed");
-            byte[] code=new RuntimeArm64(fixed?1<<21:1<<26,Set.of(),2,100000,true).image(new Modules(src).link(src));
+            byte[] code=new RuntimeArm64(fixed?1<<21:1<<30,Set.of(),2,100000,true).image(new Modules(src).link(src));
             if(code.length>(1<<21))throw new IOException("EL0 image exceeds 2 MiB");
             Files.write(Path.of(args[4]),code);
             return;
