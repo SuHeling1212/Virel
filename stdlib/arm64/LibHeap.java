@@ -128,7 +128,7 @@ final class LibHeap {
         rt.label("alloc_"+layout.name);
         rt.imm(3, (rt.heapEnd - rt.HEAP_START) / 8 - 3);
         rt.cmp(0, 3);
-        rt.bc(RuntimeArm64.HI, "memory_trap");
+        rt.bc(RuntimeArm64.HI, rt.kernelHeap?"kernel_heap_oom":"memory_trap");
         rt.imm(3, 8);
         rt.madd(4, 0, 3, 28);
         rt.addi(4, 4, 24);
@@ -191,7 +191,7 @@ final class LibHeap {
         rt.add(4, 28, 26);
         rt.imm(5, rt.heapEnd);
         rt.cmp(4, 5);
-        rt.bc(RuntimeArm64.HI, "memory_trap");
+        rt.bc(RuntimeArm64.HI, rt.kernelHeap?"kernel_heap_oom":"memory_trap");
         if(rt.kernelHeap){
             // Explicitly commit physical pages through the trusted native ABI.
             // No EL1 page fault or allocation is permitted in this helper.
@@ -200,7 +200,7 @@ final class LibHeap {
             rt.push(4);rt.mov(0,5);rt.mov(1,4);
             rt.fix("native.kernelHeapGrow",26,0x94000000);
             rt.pop(4);rt.imm(3,rt.bitmapEnd);
-            rt.cmp(0,4);rt.bc(RuntimeArm64.LO,"memory_trap");
+            rt.cmp(0,4);rt.bc(RuntimeArm64.LO,"kernel_heap_oom");
             rt.st(0,3,8);rt.label("kernel_heap_ready");
         }else if(rt.elasticHeap){
             // Both reuse and collection have failed. Request all missing blocks
@@ -261,6 +261,15 @@ final class LibHeap {
                 rt.ld(r, 31, r * 8);
         rt.addi(31, 31, 256);
         rt.ret();
+
+        if(rt.kernelHeap){
+            rt.label("kernel_heap_oom");
+            // GC and failed native commit are already finished; discard only
+            // the abandoned call frames. raise_string preserves the live x28.
+            // No allocation or string concatenation is allowed on this path.
+            rt.imm(0,rt.bitmapEnd+16);
+            rt.branch("raise_string");
+        }
 
         // A free block's first payload word is its link. x6 points at the
         // incoming link, so a split replaces the node without another walk.

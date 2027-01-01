@@ -127,3 +127,5 @@ QEMU 测试记录模拟计时器的 ticks，宿主机测试记录纳秒。两组
 `--kernel-heap on` 仅用于具有板级内核内存 ABI 的 `arm64-virt-runtime`，不能与 `--heap-bytes`、编译器内置 MMU 或嵌入式任务模式组合。必须链接 `native.kernelHeapGrow(oldEnd,wantedEnd)` 和 `native.kernelHeapTrim(liveEnd,oldEnd)` 两个 unsigned 双参原始绑定；板级启动必须在首次分配前建立 EL1 专用虚拟区域。
 
 运行时从空堆开始，先回收再按需提交，增长同时预留动态位图/标记工作区；尾部不再存活的整页在 GC 后归还板级物理池。内部分配空洞继续复用，尚不主动释放 EL1 空洞物理页。默认固定 EL1 堆和既有 EL0 ABI 不变。此选项供 VeyraOS 集成测试，完整的内核资源耗尽恢复仍需单独验收。
+
+开启实验性的 `--kernel-heap on` 时，实际堆分配超出虚拟容量或板级物理提交失败会抛出 `"kernel heap exhausted"`。异常字符串在启动时准备，不依赖新的堆分配；已有 `try/catch` 可以捕获。数组越界、堆损坏等其他陷阱保持原行为；未捕获异常仍然中止。此机制不保证调用者已完成的业务修改自动回滚。

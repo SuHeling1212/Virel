@@ -1782,6 +1782,13 @@ final class RuntimeArm64 {
         if(mmuEnabled)mmuVectors();
         imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);imm(3,bitmapEnd);st(31,3,0);
         if(elasticHeap){imm(4,kernelHeap?HEAP_START:HEAP_START+(1<<21));st(4,3,8);}
+        // Immutable emergency exception string outside the heap. It must be
+        // available even when the physical allocator cannot commit one page.
+        if(kernelHeap){
+            String message="kernel heap exhausted";
+            imm(4,message.length());st(4,3,16);
+            for(int i=0;i<message.length();i++){imm(4,message.charAt(i));st(4,3,24+i*8);}
+        }
         if(!user&&!worker)VirtBoard.console(a);
         if(timer()&&!mmuEnabled)throw error(program,"timer requires --mmu on");
         if(mmuEnabled){call("mmu_enable");if(neon)new NeonLoop(this).enable();mmuProbe();if(timer())call("irq_init");}
