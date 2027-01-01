@@ -12,6 +12,10 @@ python3 tests/check_elf.py "$TMP/hello.elf" 'Hello from Virel!'
 python3 tests/check_elf.py "$TMP/runtime.elf" '40\n720\n42\n-9223372036854775808\ntrue\n4\n2'
 ./virelc --target arm64-virt-runtime tests/fixtures/runtime-kernel.vir -o "$TMP/again.elf"
 cmp "$TMP/runtime.elf" "$TMP/again.elf"
+# The experimental EL1 heap must not silently accept a missing board ABI.
+if ./virelc --target arm64-virt-runtime tests/fixtures/runtime-kernel.vir -o "$TMP/no-board.elf" --kernel-heap on; then
+  echo 'Kernel heap accepted without a native board' >&2; exit 1
+fi
 cat > "$TMP/edge.vir" <<'VIR'
 func eight(a,b,c,d,e,f,g,h) { return a+b+c+d+e+f+g+h }
 func echo(v) { return v }

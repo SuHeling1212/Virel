@@ -192,7 +192,17 @@ final class LibHeap {
         rt.imm(5, rt.heapEnd);
         rt.cmp(4, 5);
         rt.bc(RuntimeArm64.HI, "memory_trap");
-        if(rt.elasticHeap){
+        if(rt.kernelHeap){
+            // Explicitly commit physical pages through the trusted native ABI.
+            // No EL1 page fault or allocation is permitted in this helper.
+            rt.imm(3,rt.bitmapEnd);rt.ld(5,3,8);
+            rt.cmp(4,5);rt.bc(RuntimeArm64.LS,"kernel_heap_ready");
+            rt.push(4);rt.mov(0,5);rt.mov(1,4);
+            rt.fix("native.kernelHeapGrow",26,0x94000000);
+            rt.pop(4);rt.imm(3,rt.bitmapEnd);
+            rt.cmp(0,4);rt.bc(RuntimeArm64.LO,"memory_trap");
+            rt.st(0,3,8);rt.label("kernel_heap_ready");
+        }else if(rt.elasticHeap){
             // Both reuse and collection have failed. Request all missing blocks
             // together, before publishing any new object header or bump pointer.
             rt.imm(3,rt.bitmapEnd);
@@ -402,7 +412,7 @@ final class LibHeap {
         rt.st(31, 22, 8);
         rt.st(22, 23, 0);
         rt.addi(23, 22, 16);
-        if(rt.elasticHeap){
+        if(rt.elasticHeap&&!rt.kernelHeap){
             // Preserve the free-list header and the adjacent live objects.
             rt.imm(1,4096+24);
             rt.cmp(3,1);
@@ -419,7 +429,15 @@ final class LibHeap {
         rt.branch("gc_sweep_loop");
         rt.label("gc_trim");
         rt.st(31, 23, 0);
-        if(rt.elasticHeap){
+        if(rt.kernelHeap){
+            // Trim unused trailing pages and the related bitmap/worklist.
+            // Internal holes are reused, not unmapped, until their allocation
+            // paths can recommit the backing before touching a split header.
+            rt.mov(0,28);rt.imm(3,rt.bitmapEnd);rt.ld(1,3,8);
+            rt.fix("native.kernelHeapTrim",26,0x94000000);
+            rt.zeroCmp(0);rt.bc(RuntimeArm64.EQ,"memory_trap");
+            rt.imm(3,rt.bitmapEnd);rt.st(0,3,8);
+        }else if(rt.elasticHeap){
             rt.mov(1,28);
             rt.imm(2,rt.bitmapEnd);
             rt.ld(2,2,8);

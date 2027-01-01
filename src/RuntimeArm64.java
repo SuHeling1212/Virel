@@ -11,7 +11,7 @@ final class RuntimeArm64 {
 
 
     final long heapEnd,bitmapEnd;
-    final boolean elasticHeap;
+    final boolean elasticHeap,kernelHeap;
     final Set<String> hardware;
     NativeObject nativeObject;
     boolean timer(){return hardware.contains("timer");}
@@ -76,17 +76,22 @@ final class RuntimeArm64 {
         this(bytes,hardware,optLevel,optBudget,user,false);
     }
     RuntimeArm64(long bytes,Set<String> hardware,int optLevel,long optBudget,boolean user,boolean worker){
-        this.user=user;this.worker=worker;
+        this(bytes,hardware,optLevel,optBudget,user,worker,false);
+    }
+    RuntimeArm64(long bytes,Set<String> hardware,int optLevel,long optBudget,boolean user,boolean worker,boolean kernelHeap){
+        this.user=user;this.worker=worker;this.kernelHeap=kernelHeap;
+        if(kernelHeap&&(user||worker))throw new IllegalArgumentException("kernel heap requires EL1");
         STACK_TOP=worker?0x43400000L:user?0x80600000L:0x41000000L;STACK_BOTTOM=STACK_TOP-0x100000;
         HANDLER=STACK_TOP-48;LINE_CR_PENDING=STACK_TOP-8;
         // Embedded UserContext images keep their original fixed 2 MiB ABI.
-        elasticHeap=user&&bytes>(1<<21);
-        HEAP_START=elasticHeap?0xc0000000L:(worker||user?STACK_TOP:0x42000000L);
-        HEAP_END=elasticHeap?0x100000000L:worker?0x43600000L:user?0x80800000L:0x43000000L;
-        BITMAP_START=elasticHeap?0x100000000L:HEAP_END;MARK_START=elasticHeap?0x102000000L:worker?0x43800000L:user?0x80a00000L:0x44000000L;MARK_END=MARK_START+(elasticHeap?0x20000000L:0x800000);
+        elasticHeap=kernelHeap||(user&&bytes>(1<<21));
+        HEAP_START=kernelHeap?0x7fc0000000L:elasticHeap?0xc0000000L:(worker||user?STACK_TOP:0x42000000L);
+        HEAP_END=kernelHeap?0x8000000000L:elasticHeap?0x100000000L:worker?0x43600000L:user?0x80800000L:0x43000000L;
+        BITMAP_START=kernelHeap?0x7f80000000L:elasticHeap?0x100000000L:HEAP_END;MARK_START=kernelHeap?0x7f82000000L:elasticHeap?0x102000000L:worker?0x43800000L:user?0x80a00000L:0x44000000L;MARK_END=MARK_START+(elasticHeap?0x20000000L:0x800000);
         this.hardware=Set.copyOf(hardware);this.optLevel=optBudget==0?0:optLevel;this.optBudget=optBudget;
         if(bytes<1024||bytes>HEAP_END-HEAP_START||bytes%8!=0)throw new IllegalArgumentException("heap budget must be 1024.."+(HEAP_END-HEAP_START)+" bytes, divisible by 8");
-        heapEnd=HEAP_START+bytes;bitmapEnd=BITMAP_START+((bytes+511)/512)*8;
+        heapEnd=HEAP_START+bytes;// The control words must remain physically accessible before boardInit enables MMU.
+        bitmapEnd=kernelHeap?0x43080000L:BITMAP_START+((bytes+511)/512)*8;
     }
     static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, LS=9, GE=10, LT=11, GT=12, LE=13;
     static final class Ty {
@@ -1755,7 +1760,7 @@ final class RuntimeArm64 {
         optimized=ir.optimize(optimized);
         LlvmPass llvm=new LlvmPass(this);optimized=llvm.optimize(optimized);
         if(optimized==program&&llvm.dynamic.isEmpty())return checked;
-        RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget,user,worker);next.tasks=tasks;
+        RuntimeArm64 next=new RuntimeArm64(heapEnd-HEAP_START,hardware,2,optBudget,user,worker,kernelHeap);next.tasks=tasks;
         next.dynamicSums=llvm.dynamic;next.neon=neon;next.nativeObject=nativeObject;next.mmuEnabled=mmuEnabled;
         next.mmuProbe=mmuProbe;
         byte[] candidate;
@@ -1776,7 +1781,7 @@ final class RuntimeArm64 {
         infer(program);
         if(mmuEnabled)mmuVectors();
         imm(16,HANDLER);mov(31,16);st(31,31,32);st(31,31,40);st(31,31,0);st(31,31,8);st(31,31,16);st(31,31,24);imm(28,HEAP_START);imm(3,bitmapEnd);st(31,3,0);
-        if(elasticHeap){imm(4,HEAP_START+(1<<21));st(4,3,8);}
+        if(elasticHeap){imm(4,kernelHeap?HEAP_START:HEAP_START+(1<<21));st(4,3,8);}
         if(!user&&!worker)VirtBoard.console(a);
         if(timer()&&!mmuEnabled)throw error(program,"timer requires --mmu on");
         if(mmuEnabled){call("mmu_enable");if(neon)new NeonLoop(this).enable();mmuProbe();if(timer())call("irq_init");}

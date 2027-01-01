@@ -121,3 +121,9 @@ QEMU 测试记录模拟计时器的 ticks，宿主机测试记录纳秒。两组
 
 ### 独立 EL0 应用
 `./virelc --target arm64-el0 app.vir -o app.bin` 生成供 VeyraOS 加载的平坦 AArch64 用户代码。入口虚拟地址 0x80000000，最大 2 MiB，使用 VeyraOS 动态堆 ABI，要求新版 VeyraOS。堆从 0xc0000000 开始，初始虚拟范围 2 MiB，SVC 4 的 x0=250、x1=所需 2 MiB 块数，按需扩展到当前板级地址布局的 1 GiB 边界。内核按首次访问提交 4 KiB 页。位图和标记栈分别从 0x100000000 和 0x102000000 开始，GC 仅清理实际用到的位图前缀。清扫通过 x0=251、x1=起点、x2=排他终点归还堆尾和内部空洞中的整页，保留空闲链表头和所有存活对象的地址。嵌入式 --task-a 保留固定堆。旧内核可在输出路径后加 --heap-mode fixed，生成兼容原固定堆布局的镜像。该命令不需要内核源码，也不链接本机库。
+
+### 实验性 EL1 动态堆
+
+`--kernel-heap on` 仅用于具有板级内核内存 ABI 的 `arm64-virt-runtime`，不能与 `--heap-bytes`、编译器内置 MMU 或嵌入式任务模式组合。必须链接 `native.kernelHeapGrow(oldEnd,wantedEnd)` 和 `native.kernelHeapTrim(liveEnd,oldEnd)` 两个 unsigned 双参原始绑定；板级启动必须在首次分配前建立 EL1 专用虚拟区域。
+
+运行时从空堆开始，先回收再按需提交，增长同时预留动态位图/标记工作区；尾部不再存活的整页在 GC 后归还板级物理池。内部分配空洞继续复用，尚不主动释放 EL1 空洞物理页。默认固定 EL1 堆和既有 EL0 ABI 不变。此选项供 VeyraOS 集成测试，完整的内核资源耗尽恢复仍需单独验收。
