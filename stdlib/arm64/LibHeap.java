@@ -83,6 +83,9 @@ final class LibHeap {
     private static void reuseHead(RuntimeArm64 rt, Layout layout) {
         String entry="reuse_"+layout.name;
         rt.label(entry);
+        // EL1 free blocks may contain discarded physical pages. All reuse
+        // goes through the transactional recommit path below.
+        if(rt.kernelHeap){rt.branch(layout.slow());return;}
         rt.sub(4, 4, 28);
         rt.imm(3, rt.bitmapEnd);
         rt.ld(3, 3, 0);
@@ -285,6 +288,24 @@ final class LibHeap {
         rt.addi(6, 0, 16);
         rt.branch("find_loop");
         rt.label("find_take");
+        if(rt.kernelHeap){
+            // Preserve the incoming link and old free header until all pages
+            // needed by the reused block AND new split header are mapped.
+            // For tiny tails alloc_slow_init clears the entire old block.
+            rt.push(30);rt.push(6);rt.push(0);
+            rt.ld(3,0,0);rt.sub(4,3,26);rt.imm(5,24);rt.cmp(4,5);
+            rt.bc(RuntimeArm64.LO,"find_ensure_whole");
+            rt.add(1,0,26);rt.addi(1,1,24);rt.branch("find_ensure_call");
+            rt.label("find_ensure_whole");rt.add(1,0,3);
+            rt.label("find_ensure_call");
+            rt.fix("native.kernelHeapEnsure",26,0x94000000);
+            rt.mov(5,0);rt.pop(0);rt.pop(6);rt.pop(30);
+            rt.zeroCmp(5);rt.bc(RuntimeArm64.NE,"find_ensure_done");
+            // Failed preparation left the old free list and mappings intact.
+            // A later (already backed) block may still satisfy the request.
+            rt.addi(6,0,16);rt.branch("find_loop");
+            rt.label("find_ensure_done");
+        }
         rt.ld(7, 0, 16);
         rt.st(7, 6, 0);
         rt.label("find_done");
@@ -421,7 +442,17 @@ final class LibHeap {
         rt.st(31, 22, 8);
         rt.st(22, 23, 0);
         rt.addi(23, 22, 16);
-        if(rt.elasticHeap&&!rt.kernelHeap){
+        if(rt.kernelHeap){
+            rt.imm(1,4096+24);rt.cmp(3,1);
+            rt.bc(RuntimeArm64.LO,"gc_live");
+            // The merged free header and link occupy the first 24 bytes;
+            // only fully interior pages may disappear. x19..x28 are
+            // preserved by the native ABI; the sweep tag in x4 is not.
+            rt.addi(0,22,24);rt.mov(1,19);
+            rt.fix("native.kernelHeapHole",26,0x94000000);
+            rt.zeroCmp(0);rt.bc(RuntimeArm64.EQ,"memory_trap");
+            rt.imm(4,MARK+1);
+        }else if(rt.elasticHeap){
             // Preserve the free-list header and the adjacent live objects.
             rt.imm(1,4096+24);
             rt.cmp(3,1);
@@ -440,8 +471,8 @@ final class LibHeap {
         rt.st(31, 23, 0);
         if(rt.kernelHeap){
             // Trim unused trailing pages and the related bitmap/worklist.
-            // Internal holes are reused, not unmapped, until their allocation
-            // paths can recommit the backing before touching a split header.
+            // Interior holes have already been discarded without touching
+            // their free headers, and are handled by find_free on reuse.
             rt.mov(0,28);rt.imm(3,rt.bitmapEnd);rt.ld(1,3,8);
             rt.fix("native.kernelHeapTrim",26,0x94000000);
             rt.zeroCmp(0);rt.bc(RuntimeArm64.EQ,"memory_trap");

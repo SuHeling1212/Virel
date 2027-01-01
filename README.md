@@ -124,10 +124,12 @@ QEMU 测试记录模拟计时器的 ticks，宿主机测试记录纳秒。两组
 
 ### 实验性 EL1 动态堆
 
-`--kernel-heap on` 仅用于具有板级内核内存 ABI 的 `arm64-virt-runtime`，不能与 `--heap-bytes`、编译器内置 MMU 或嵌入式任务模式组合。必须链接 `native.kernelHeapGrow(oldEnd,wantedEnd)` 和 `native.kernelHeapTrim(liveEnd,oldEnd)` 两个 unsigned 双参原始绑定；板级启动必须在首次分配前建立 EL1 专用虚拟区域。
+`--kernel-heap on` 仅用于具有板级内核内存 ABI 的 `arm64-virt-runtime`，不能与 `--heap-bytes`、编译器内置 MMU 或嵌入式任务模式组合。必须链接 `native.kernelHeapGrow(oldEnd,wantedEnd)` 、`native.kernelHeapTrim(liveEnd,oldEnd)`、`native.kernelHeapEnsure(begin,end)` 和 `native.kernelHeapHole(begin,end)` 四个 unsigned 双参原始绑定；板级启动必须在首次分配前建立 EL1 专用虚拟区域。
 
 运行时从空堆开始，先回收再按需提交，增长同时预留动态位图/标记工作区；尾部不再存活的整页在 GC 后归还板级物理池。内部分配空洞继续复用，尚不主动释放 EL1 空洞物理页。默认固定 EL1 堆和既有 EL0 ABI 不变。此选项供 VeyraOS 集成测试，完整的内核资源耗尽恢复仍需单独验收。
 
 开启实验性的 `--kernel-heap on` 时，实际堆分配超出虚拟容量或板级物理提交失败会抛出 `"kernel heap exhausted"`。异常字符串在启动时准备，不依赖新的堆分配；已有 `try/catch` 可以捕获。数组越界、堆损坏等其他陷阱保持原行为；未捕获异常仍然中止。此机制不保证调用者已完成的业务修改自动回滚。
 
 模块可以显式声明名为 `.` 的根节点类（`class . { ... }`），其他节点可通过 `extends .` 直接继承。支持 `new .(...)`、`null(.)`、`array.empty(.)`，真实类型名称为 `.`。普通未继承的 Virel 实现类仍可独立存在；不自动强行给所有语言类添加系统节点的身份与字段。
+
+EL1 的空闲块现在可以释放内部完整物理页，保留首 24 字节头部和相邻存活对象所在页。重用空闲块之前调用板级事务性 ensure（包括新分割头部），失败时不修改原空闲链；可尝试其他空闲块。旧 EL0 堆策略不变。
