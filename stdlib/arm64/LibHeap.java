@@ -203,7 +203,7 @@ final class LibHeap {
             rt.sub(0,4,5);
             rt.imm(5,1<<21);
             rt.udiv(0,0,5);
-            rt.addi(0,0,66);
+            rt.addi(0,0,301);
             rt.emit(0xd4000081); // SVC 4 returns total committed blocks or zero
             rt.zeroCmp(0);
             rt.bc(RuntimeArm64.EQ,"memory_trap");
@@ -277,7 +277,15 @@ final class LibHeap {
         rt.label("collect_heap");
         rt.push(30);
         rt.imm(19, rt.BITMAP_START);
-        rt.imm(20, rt.bitmapEnd);
+        if(rt.elasticHeap){
+            // Only starts below x28 can be visited. Clear one word per 512 bytes.
+            rt.imm(20,rt.HEAP_START-511);
+            rt.sub(20,28,20);
+            rt.imm(8,512);
+            rt.udiv(20,20,8);
+            rt.imm(8,8);
+            rt.madd(20,20,8,19);
+        } else rt.imm(20, rt.bitmapEnd);
         rt.imm(9, rt.HEAP_START);
         rt.imm(10, 8);
         rt.imm(11, 64);
@@ -401,6 +409,16 @@ final class LibHeap {
         rt.branch("gc_sweep_loop");
         rt.label("gc_trim");
         rt.st(31, 23, 0);
+        if(rt.elasticHeap){
+            // x28 is one past the last live block. Never discard a partial page.
+            rt.imm(1,rt.HEAP_START-4095);
+            rt.sub(0,28,1);
+            rt.imm(1,4096);
+            rt.udiv(0,0,1);
+            rt.imm(1,1L<<30);
+            rt.add(0,0,1);
+            rt.emit(0xd4000081);
+        }
         rt.label("gc_done");
         rt.pop(30);
         rt.ret();

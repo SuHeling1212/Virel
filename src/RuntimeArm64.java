@@ -82,10 +82,10 @@ final class RuntimeArm64 {
         // Embedded UserContext images keep their original fixed 2 MiB ABI.
         elasticHeap=user&&bytes>(1<<21);
         HEAP_START=elasticHeap?0x88000000L:(worker||user?STACK_TOP:0x42000000L);
-        HEAP_END=elasticHeap?0x89000000L:worker?0x43600000L:user?0x80800000L:0x43000000L;
+        HEAP_END=elasticHeap?0x8c000000L:worker?0x43600000L:user?0x80800000L:0x43000000L;
         BITMAP_START=elasticHeap?0x80800000L:HEAP_END;MARK_START=worker?0x43800000L:user?0x80a00000L:0x44000000L;MARK_END=MARK_START+0x800000;
         this.hardware=Set.copyOf(hardware);this.optLevel=optBudget==0?0:optLevel;this.optBudget=optBudget;
-        if(bytes<1024||bytes>HEAP_END-HEAP_START||bytes%8!=0)throw new IllegalArgumentException("heap budget must be 1024..16777216 bytes, divisible by 8");
+        if(bytes<1024||bytes>HEAP_END-HEAP_START||bytes%8!=0)throw new IllegalArgumentException("heap budget must be 1024.."+(HEAP_END-HEAP_START)+" bytes, divisible by 8");
         heapEnd=HEAP_START+bytes;bitmapEnd=BITMAP_START+((bytes+511)/512)*8;
     }
     static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, LS=9, GE=10, LT=11, GT=12, LE=13;
