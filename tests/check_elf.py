@@ -87,8 +87,9 @@ def trace(path):
         elif w&0xff000010==0x54000000: # B.cond
             if cond(w&15): pc=oldpc+4*signed((w>>5)&0x7ffff,19)
         elif w&0xfffffc1f==0xd65f0000: pc=read(rn) # RET
-        elif w&0xffc00000 in (0x91000000,0xd1000000): # ADD/SUB immediate incl SP
-            write(rd,arithmetic(read(rn,True),(w>>10)&0xfff,bool(w&0x40000000),False),True)
+        elif w&0xff800000 in (0x91000000,0xd1000000): # ADD/SUB immediate incl optional LSL #12 and SP
+            imm=((w>>10)&0xfff)<<(12 if w&0x00400000 else 0)
+            write(rd,arithmetic(read(rn,True),imm,bool(w&0x40000000),False),True)
         elif w&0xffc00000==0xf1000000: # SUBS immediate / CMP
             write(rd,arithmetic(read(rn,True),(w>>10)&0xfff,True,True))
         elif w&0xffe00000==0x8b000000: # ADD Xd, Xn, Xm, LSL #imm6

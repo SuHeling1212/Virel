@@ -93,7 +93,7 @@ final class RuntimeArm64 {
         heapEnd=HEAP_START+bytes;// The control words must remain physically accessible before boardInit enables MMU.
         bitmapEnd=kernelHeap?0x43080000L:BITMAP_START+((bytes+511)/512)*8;
     }
-    static final int FRAME=1024, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, LS=9, GE=10, LT=11, GT=12, LE=13;
+    static final int MAX_FRAME=32752, EQ=0, NE=1, HS=2, LO=3, MI=4, VS=6, HI=8, LS=9, GE=10, LT=11, GT=12, LE=13;
     static final class Ty {
         static final Ty NULL=new Ty("null",null),INT=new Ty("INT",null),BOOL=new Ty("BOOL",null),ARRAY=new Ty("ARRAY",null,INT),STRING=new Ty("STRING",null),MEMORY=new Ty("MemoryRegion",null),UART=new Ty("UART",null),REGISTER=new Ty("HardwareRegister",null),VOID=new Ty("VOID",null),UNKNOWN=new Ty("UNKNOWN",null);
         final String label;final Klass klass;final Ty element,mapValue;final String functionKey;
@@ -294,6 +294,16 @@ final class RuntimeArm64 {
     // a previous allocation snapshot. STP Xt,XZR,[SP] writes both together.
     void push(int r){subi(31,31,16);checkStack();emit(0xa9007fe0|r);} void pop(int r){ld(r,31,0);addi(31,31,16);}
     int framePatch,frameBytes;
+    // ARM64 unsigned scaled LDR/STR offsets cover 0..32760 bytes.
+    // Stack adjustment uses both immediate forms, not a fixed slot count.
+    void addFrameOffset(int d,int n,int size) {
+        addi(d,n,size&4095);
+        if(size>=4096)emit(0x91400000|((size>>>12)<<10)|(d<<5)|d);
+    }
+    int reserveFrameWord(Node at) {
+        if(frameBytes+8>MAX_FRAME)throw error(at,"ARM64 frame exceeds addressable stack offsets");
+        int next=frameBytes;frameBytes+=8;return next;
+    }
     record FrameMap(int size,BitSet roots,BitSet clear,boolean entry){}
     final List<FrameMap> frames=new ArrayList<>();
     int savedEnd;
@@ -320,23 +330,26 @@ final class RuntimeArm64 {
     void prologue(){
         frameBytes=savedEnd=8;incoming.clear();uniqueSlots.clear();
         subi(31,31,16);checkStack();a.saveFramePair();
-        framePatch=a.code.size();subi(31,31,0);checkStack();mov(29,31);
+        framePatch=a.code.size();subi(31,31,0);subi(31,31,0);checkStack();mov(29,31);
         imm(16,frames.size());st(16,29,0);label("frame_body_"+frames.size());
     }
     int finishFrame(){
         int size=(frameBytes+15)&~15;
+        if(size>MAX_FRAME||incoming.values().stream().anyMatch(arg->size/8+2+arg>4095))
+            throw new Diagnostic(1,1,"ARM64 frame or incoming stack argument exceeds addressable offsets");
         frameMap(size);
-        a.code.set(framePatch,a.code.get(framePatch)|(size<<10));
+        a.code.set(framePatch,a.code.get(framePatch)|((size&4095)<<10));
+        if(size>=4096)a.code.set(framePatch+1,a.code.get(framePatch+1)|0x00400000|((size>>>12)<<10));
         incoming.forEach((pos,arg)->a.code.set(pos,a.code.get(pos)|((size/8+2+arg)<<10)));
         return size;
     }
-    void epilogue(){addi(31,29,finishFrame());a.restoreFramePair();emit(0xd65f03c0);}
+    void epilogue(){addFrameOffset(31,29,finishFrame());a.restoreFramePair();emit(0xd65f03c0);}
     Diagnostic error(Node n,String msg){return new Diagnostic(n.at(),msg);}
     boolean subtype(Klass child,Klass parent){for(Klass k=child;k!=null;k=k.base)if(k==parent)return true;return false;}
     boolean assignable(Ty got,Ty expected){return got==expected||(got.functionKey!=null&&expected.functionKey!=null&&!captures.containsKey(got)&&!captures.containsKey(expected)&&targets(expected).containsAll(targets(got)))||(got==Ty.NULL&&expected.klass!=null)||(got.klass!=null&&expected.klass!=null&&accessOf(got)==accessOf(expected)&&subtype(got.klass,expected.klass));}
     void require(Ty got,Ty expected,Node n){if(!assignable(got,expected))throw error(n,"expected "+expected+", found "+got);}
     void requireValue(Ty t,Node n){if(t==Ty.VOID||t==Ty.UNKNOWN)throw error(n,"expression does not produce a resolved value");}
-    int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;if(slots.size()>=FRAME/8)throw error(n,"bootstrap frame slot budget exceeded");int next=frameBytes;frameBytes+=8;slots.put(name,next);return next;}
+    int slot(String name,Node n){Integer old=slots.get(name);if(old!=null)return old;int next=reserveFrameWord(n);slots.put(name,next);return next;}
     void reset(String ret){expectedReturn=null;currentClass=null;slots=new LinkedHashMap<>();types=new LinkedHashMap<>();assigned=new LinkedHashSet<>();returnLabel=ret;loops.clear();}
     Map<Node,DynamicSum> dynamicSums=Map.of();
     Map<String,Integer> registers=Map.of();
@@ -345,12 +358,12 @@ final class RuntimeArm64 {
         if(reg!=null)mov(reg,src);
     }
     void readLocal(int reg,String name){if(registers.containsKey(name))mov(reg,registers.get(name));else ld(reg,29,slots.get(name));}
-    void bind(String name,Ty t,Node n){if(name.equals("this"))throw error(n,"cannot rebind this");requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&!assignable(t,prev))throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));initOwnership(name,t);mirror(name,0);assigned.add(name);}
+    void bind(String name,Ty t,Node n){if(name.equals("this"))throw error(n,"cannot rebind this");requireValue(t,n);if(consts.containsKey(name))throw error(n,"cannot assign to constant "+name);Ty prev=types.putIfAbsent(name,t);if(prev!=null&&!assignable(t,prev))throw error(n,"inconsistent type for "+name);st(0,29,slot(name,n));initOwnership(name,t,n);mirror(name,0);assigned.add(name);}
     // A fresh private array can be updated until a value read may publish
     // it. Keep the witness in the frame so paths, exceptions and loops agree.
-    void initOwnership(String name,Ty t){
+    void initOwnership(String name,Ty t,Node at){
         if(optLevel>=2&&(t.element!=null||t.mapValue!=null||t==Ty.STRING)){
-            if(!uniqueSlots.containsKey(name)){uniqueSlots.put(name,frameBytes);frameBytes+=8;}
+            if(!uniqueSlots.containsKey(name)){uniqueSlots.put(name,reserveFrameWord(at));}
             st(31,29,uniqueSlots.get(name));
         }
     }
@@ -1629,7 +1642,7 @@ final class RuntimeArm64 {
         for(int reg:new LinkedHashSet<>(registers.values()))if(Collections.frequency(registers.values(),reg)>1){
             sharedHomes.put(reg,frameBytes);frameBytes+=8;
         }
-        for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8){incoming.put(a.code.size(),i-8);ld(9,29,0);}st(i<8?i:9,29,slot(p.value(),p));initOwnership(p.value(),u.args.get(i));mirror(p.value(),i<8?i:9);}
+        for(int i=0;i<f.params.size();i++){Node p=f.params.get(i);types.put(p.value(),u.args.get(i));assigned.add(p.value());if(i>=8){incoming.put(a.code.size(),i-8);ld(9,29,0);}st(i<8?i:9,29,slot(p.value(),p));initOwnership(p.value(),u.args.get(i),p);mirror(p.value(),i<8?i:9);}
         statement(body);if(u.result!=Ty.VOID)branch("trap");label(ret);
         for(int reg:new LinkedHashSet<>(registers.values()))if(reg>=19)ld(reg,29,(reg-18)*8);
         epilogue();registers=Map.of();sharedHomes.clear();

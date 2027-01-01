@@ -32,7 +32,7 @@ final class LibHeap {
             }
             else{
                 rt.ld(22,19,frame.size());
-                rt.addi(19,19,frame.size()+16);
+                rt.addFrameOffset(19,19,frame.size()+16);
                 rt.branch("gc_roots_loop");
             }
         }

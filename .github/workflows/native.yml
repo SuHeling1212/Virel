@@ -44,6 +44,8 @@ jobs:
         run: ./tests/qemu.sh
       - name: QEMU ARM64 MMU permission and boot validation
         run: VIREL_QEMU_MMU=on ./tests/qemu.sh
+      - name: Large frame and precise GC roots
+        run: python3 tests/large_frame.py
       - name: Differential and sustained guest ticks
         run: python3 tests/sustained.py
       - name: Multi-limb arithmetic and retained chains
