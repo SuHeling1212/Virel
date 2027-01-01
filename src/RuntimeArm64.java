@@ -258,7 +258,16 @@ final class RuntimeArm64 {
         for(var e:registers.entrySet())if(!sharedHomes.containsKey(e.getValue())&&assigned.contains(e.getKey()))
             ld(e.getValue(),29,slots.get(e.getKey()));
     }
-     void bc(int c,String l){fix(l,19,0x54000000|c);}
+     void bc(int c,String l){
+        // A linked kernel can span more than the signed imm19 range.
+        // Emit the inverse test over B (imm26) before assigning any labels,
+        // preserving native relocations, stack maps and frame fixups.
+        if(!user && nativeObject!=null){
+            if(c<0 || c>=14)throw new IllegalArgumentException("non-invertible condition");
+            emit(0x54000000 | (2<<5) | (c^1));
+            branch(l);
+        }else fix(l,19,0x54000000|c);
+    }
     void fix(String l,int bits,int base){fixes.add(new Fix(a.code.size(),l,bits));emit(base);}
     void resolve(){for(Fix f:fixes){Integer dst=labels.get(f.label);if(dst==null)throw new IllegalStateException("unresolved label "+f.label);int delta=dst-f.index, limit=1<<(f.bits-1);if(delta < -limit||delta>=limit)throw new IllegalStateException("branch out of range");a.code.set(f.index,a.code.get(f.index)|((delta&((1<<f.bits)-1))<<(f.bits==19?5:0)));}}
     void addi(int d,int n,int x){if(x<0||x>4095)throw new IllegalArgumentException("ADD immediate out of range");emit(0x91000000|(x<<10)|(n<<5)|d);} void subi(int d,int n,int x){if(x<0||x>4095)throw new IllegalArgumentException("SUB immediate out of range");emit(0xd1000000|(x<<10)|(n<<5)|d);}
