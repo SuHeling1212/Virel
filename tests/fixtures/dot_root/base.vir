@@ -1,0 +1,6 @@
+class . {
+    private label=""
+    init(name) { this.label=name }
+    public func name() { return this.label }
+}
+class Data extends . { init(name) { super(name) } }

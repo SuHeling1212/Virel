@@ -15,6 +15,10 @@ final class Parser {
     Tok pop(){Tok t=cur();if(!eof())i++;return t;} boolean match(String s){if(is(s)){pop();return true;}return false;}
     Tok need(String s){if(!is(s))throw new Diagnostic(cur(),"expected '"+s+"', got '"+cur().text()+"'");return pop();}
     Tok id(){Tok t=cur();if(t.kind()!=Kind.ID||RESERVED.contains(t.text()))throw new Diagnostic(t,"expected identifier");return pop();}
+    // A module may declare an explicit universal node type named ".".
+    // Keep normal qualified names unchanged; a lone dot is not a path prefix.
+    Tok classId(){return is(".")?pop():id();}
+    String classPath(){Tok token=classId();String name=token.text();if(!name.equals("."))while(match("."))name+="."+id().text();return name;}
     void sep(){while(cur().kind()==Kind.SEP)pop();} void nl(){while(cur().kind()==Kind.SEP&&!cur().text().equals(";"))pop();}
     Node n(String tag, String value,Tok t,Node... ch){return new Node(tag,value,t,List.of(ch));} Node list(String tag,String val,Tok t,List<Node> ch){return new Node(tag,val,t,ch);}
     Node program(){Tok t=cur();List<Node> a=new ArrayList<>();sep();while(!eof()){a.add(stmt());end();sep();}return list("program","",t,a);}
@@ -25,7 +29,7 @@ final class Parser {
         if(match("func"))return fn(t,id().text());
         if(match("init"))return fn(t,"init");
         if(match("namespace")){String name=id().text();nl();return n("namespace",name,t,block());}
-        if(match("class")){String name=id().text();List<Node> a=new ArrayList<>();if(match("extends")){Tok p=id();String base=p.text();while(match("."))base+="."+id().text();a.add(n("base",base,p));}nl();a.add(block());return list("class",name,t,a);}
+        if(match("class")){String name=classId().text();List<Node> a=new ArrayList<>();if(match("extends")){Tok p=cur();String base=classPath();if(name.equals("."))throw new Diagnostic(p,"root class cannot extend another class");a.add(n("base",base,p));}nl();a.add(block());return list("class",name,t,a);}
         if(match("import")||match("include")){Tok f=pop();if(f.kind()!=Kind.STRING)throw new Diagnostic(f,"expected module path string");return n(t.text(),f.text(),t);}
         if(match("if")){Node cond=cond();nl();Node yes=block();int old=i;nl();if(match("else")){nl();Node no=is("if")?stmt():block();return n("if","",t,cond,yes,no);}i=old;return n("if","",t,cond,yes);}
         if(match("while")){Node cond=cond();nl();return n("while","",t,cond,block());}
@@ -47,7 +51,7 @@ final class Parser {
         else if(t.kind()==Kind.STRING)a=n("string",t.text(),t);
         else if(t.text().equals("true")||t.text().equals("false"))a=n("boolean",t.text(),t);
         else if(t.text().equals("null"))a=n("null","",t);
-        else if(t.text().equals("new")){String c=id().text();while(match("."))c+="."+id().text();List<Node> args=arguments();a=list("new",c,t,args);
+        else if(t.text().equals("new")){String c=classPath();List<Node> args=arguments();a=list("new",c,t,args);
             // Contextual at. A store implements publish(path, instance).
             if(match("at")){
                 Tok root=id();need(".");
@@ -61,6 +65,7 @@ final class Parser {
         else if(t.text().equals("(")){nl();a=expr(0);nl();need(")");}
         else if(t.text().equals("[")){List<Node> args=new ArrayList<>();nl();if(!is("]")){do{nl();if(is("]"))break;args.add(expr(0));nl();}while(match(","));}need("]");a=list("array","",t,args);}
         else if(t.text().equals("{")){List<Node> pairs=new ArrayList<>();nl();if(!is("}")){do{nl();if(is("}"))break;Node key=expr(0);need(":");nl();pairs.add(n("entry","",key.at(),key,expr(0)));nl();}while(match(","));}need("}");a=list("map","",t,pairs);}
+        else if(t.text().equals("."))a=n("name",".",t);
         else if(t.kind()==Kind.ID&&(!RESERVED.contains(t.text())||t.text().equals("this")||t.text().equals("super")))a=n("name",t.text(),t);
         else throw new Diagnostic(t,"expected expression");
         while(true){Tok op=cur();if(match(".")){Tok name=id();a=n("member",name.text(),op,a);}else if(is("(")){List<Node> args=new ArrayList<>();args.add(a);args.addAll(arguments());a=list("call","",op,args);}else if(match("[")){nl();Node index=expr(0);nl();need("]");a=n("index","",op,a,index);}else if(match("++")||match("--")){lvalue(a);a=n("postfix",op.text(),op,a);}else break;}return a;

@@ -1,0 +1,11 @@
+import "base.vir"
+class Terminal extends . { init(name) { super(name) } }
+class Text extends Data { init(name) { super(name) } }
+base=new .("node")
+nodes=array.empty(.)
+nodes=array.append(nodes,base)
+nodes=array.append(nodes,new Terminal("terminal"))
+nodes=array.append(nodes,new Text("text"))
+missing=null(.)
+assert(not missing.exists())
+for n in nodes { io.println(n.type()); io.println(n.name()) }

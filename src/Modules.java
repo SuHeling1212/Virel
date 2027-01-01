@@ -66,6 +66,7 @@ final class Modules {
             String inner=qualify(scope,n.value());
             for(Node x:n.children().get(0).children())collect(m,x,inner,exported);
         }else if(n.tag().equals("func")||n.tag().equals("const")||n.tag().equals("class")){
+            if(n.tag().equals("class")&&n.value().equals(".")&&!scope.isEmpty())throw fail(n,"root class must be declared at module scope");
             String q=qualify(scope,n.value()), key=q+(n.tag().equals("func")?"/"+(n.children().size()-1):"");
             if(m!=arrays&&(q.equals("array.contains")||q.equals("array.indexOf")))throw fail(n,"reserved built-in name: "+q);
             if(Set.of("io.print","io.println","hardware.halt","array.empty","array.fill","bind","function").contains(q)||LibSignatures.STRING_BUILTINS.containsKey(q)||LibSignatures.MAP_BUILTINS.containsKey(q)||(LibSignatures.CORE_BUILTINS.containsKey(q)&&!q.startsWith("math."))||LibSignatures.IO_BUILTINS.containsKey(q)||LibSignatures.TEXT_BUILTINS.containsKey(q)||LibSignatures.ARRAY_BUILTINS.containsKey(q)||LibSignatures.CAP_BUILTINS.contains(q))throw fail(n,"reserved built-in name: "+q);

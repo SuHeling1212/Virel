@@ -45,4 +45,8 @@ python3 tests/check_elf.py "$TMP/covariant.elf" 'B'
 printf '%s\n' 'class A { x=1; init() { this.x=3 } }; class B extends A { y=2; init() { this.y=this.x+1 } }; b=new B(); io.println(b.y)' > "$TMP/implicit.vir"
 ./virelc --target arm64-virt-runtime "$TMP/implicit.vir" -o "$TMP/implicit.elf"
 python3 tests/check_elf.py "$TMP/implicit.elf" '4'
+./virelc --target arm64-virt-runtime tests/fixtures/dot_root/kernel.vir -o "$TMP/dot-root.elf"
+python3 tests/check_elf.py "$TMP/dot-root.elf" '.\nnode\nTerminal\nterminal\nText\ntext'
+reject 'class A {}; class . extends A {}' 'root class cannot extend'
+reject 'namespace x { class . {} }' 'root class must be declared at module scope'
 echo 'P3e inheritance and dispatch suite passed.'
