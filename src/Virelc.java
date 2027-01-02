@@ -22,14 +22,21 @@ public final class Virelc {
         System.out.println("P1: 15 parser/lexer cases passed");
         Arm64.tests();
     }
-    static void usage(){System.err.println("Usage: virelc --incremental entry.vir -o output.elf; virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf> [--heap-bytes N] [--kernel-heap on|off] [--allow-hardware uart0,counter,timer] [--opt-level 0..3] [--opt-budget N] [--impact-report path] [--impact-budget N] [--native-object trusted.o] [--mmu on|off] [--mmu-probe guard|code-write|unmapped|heap-execute]; virelc --self-test");}
+    static void usage(){System.err.println("Usage: virelc --target arm64-el0 entry.vir -o app.bin [--opt-level 0..3] [--heap-mode fixed]; virelc --incremental entry.vir -o output.elf; virelc --tokens | --ast | --parse <file.vir>; virelc --target arm64-virt[-runtime] <file.vir> -o <kernel.elf> [--heap-bytes N] [--kernel-heap on|off] [--allow-hardware uart0,counter,timer] [--opt-level 0..3] [--opt-budget N] [--impact-report path] [--impact-budget N] [--native-object trusted.o] [--mmu on|off] [--mmu-probe guard|code-write|unmapped|heap-execute]; virelc --self-test");}
     public static void main(String[] args)throws Exception{
-        if((args.length==5 || args.length==7) && args[0].equals("--target") && args[1].equals("arm64-el0") && args[3].equals("-o")){
+        if((args.length==5 || args.length==7 || args.length==9) && args[0].equals("--target") && args[1].equals("arm64-el0") && args[3].equals("-o")){
             Path src=Path.of(args[2]);
-            boolean fixed=args.length==7;
-            if(fixed && (!args[5].equals("--heap-mode") || !args[6].equals("fixed")))
-                throw new Diagnostic(1,1,"expected --heap-mode fixed");
-            byte[] code=new RuntimeArm64(fixed?1<<21:1<<30,Set.of(),2,100000,true).image(new Modules(src).link(src));
+            boolean fixed=false, levelSeen=false;
+            int level=2;
+            for(int i=5;i<args.length;i+=2){
+                if(!fixed && args[i].equals("--heap-mode") && args[i+1].equals("fixed")){
+                    fixed=true;
+                } else if(!levelSeen && args[i].equals("--opt-level") && args[i+1].matches("[0-3]")){
+                    level=Integer.parseInt(args[i+1]);
+                    levelSeen=true;
+                } else throw new Diagnostic(1,1,"invalid or duplicate arm64-el0 option");
+            }
+            byte[] code=new RuntimeArm64(fixed?1<<21:1<<30,Set.of(),level,100000,true).image(new Modules(src).link(src));
             if(code.length>(1<<21))throw new IOException("EL0 image exceeds 2 MiB");
             Files.write(Path.of(args[4]),code);
             return;
